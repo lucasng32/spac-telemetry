@@ -3,10 +3,11 @@
 # vitis_hls -i 
 # vitis_hls -f run_hls_cosim.tcl
 
-set CFLAGS_SYNTH "-I./include"
-set CFLAGS_TB    "-I./include"
+set CFLAGS_SYNTH "-I. -I./include"
+set CFLAGS_TB    "-I. -I./include"
 
-open_project -reset Experiment
+# open_project -reset Experiment
+open_project Experiment
 set_top switch_top
 
 add_files ./src/hash_engine.cpp             -cflags $CFLAGS_SYNTH
@@ -23,6 +24,6 @@ add_files -tb ./tests/simple_tb.cpp         -cflags $CFLAGS_TB
 open_solution "solution"
 set_part {xcu26-vsva1365-2LV-e}
 create_clock -period 10 -name default
-csynth_design
+# csynth_design
 cosim_design -rtl verilog -tool auto -trace_level all
 exit

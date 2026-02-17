@@ -68,7 +68,7 @@
 //     run_cycles(rx, tx, 32, reset_ctrl); // clear
 //     reset_ctrl = 0;
 //     run_cycles(rx, tx, 32, reset_ctrl); // make it stable
-    
+
 //     // Test #1 – Flooding on unknown destination
 //     // Packet: Port1 (addr=0x1) -> dst_addr = 0x2 (unknown)
 //     printf("Before injection: rx[1].size()=%d\n", (int)rx[1].size());
@@ -121,6 +121,7 @@
 //     }
 // }
 #include "switch_top.hpp"
+#include "packet.hpp"
 #include "common.hpp"
 #include <cstdio>
 #include <cstring>
@@ -132,37 +133,38 @@
 // Create a header beat for a packet of `words` total beats (including header).
 // last == 1 only if words == 1.
 static axis_word make_header_total(
-        ap_uint<ADDR_LENGTH> src,
-        ap_uint<ADDR_LENGTH> dst,
-        ap_uint<PACKET_TOTAL_LENGTH> words) {
+    key_t src,
+    key_t dst,
+    int words)
+{
     axis_word w;
     // clear
     w.data = 0;
-    // packet length field
-    w.data(LEN_START + PACKET_TOTAL_LENGTH - 1, LEN_START) = words;
-    // addresses
-    w.data(SRC_ADDR_START + ADDR_LENGTH - 1, SRC_ADDR_START) = src;
-    w.data(DST_ADDR_START + ADDR_LENGTH - 1, DST_ADDR_START) = dst;
+
+    set_src_key(w.data, src);
+    set_dst_key(w.data, dst);
+
     // last only if single-beat packet
     w.last = (words == 1) ? 1 : 0;
     return w;
 }
 
 // Create a payload beat with a simple payload id and last flag.
-static axis_word make_payload_beat(unsigned seq_id, bool last) {
+static axis_word make_payload_beat(unsigned seq_id, bool last)
+{
     axis_word w;
     w.data = 0;
-    // put seq in low bits (these bits are not used for header parsing)
-    w.data(31, 0) = seq_id;
+    set_flow_id(w.data, seq_id);
     w.last = last ? 1 : 0;
     return w;
 }
 
 // Inject a single-word packet into ingress port p
 static void inject_packet(axis_strm (&rx)[NUM_PORTS],
-                          unsigned      p,
-                          ap_uint<ADDR_LENGTH> src,
-                          ap_uint<ADDR_LENGTH> dst) {
+                          unsigned p,
+                          key_t src,
+                          key_t dst)
+{
     axis_word hdr = make_header_total(src, dst, 1);
     rx[p].write(hdr);
 }
@@ -171,16 +173,19 @@ static void inject_packet(axis_strm (&rx)[NUM_PORTS],
 // total_words >= 1, header is the first beat, then (total_words-1) payload beats
 static void inject_multiword_packet(axis_strm (&rx)[NUM_PORTS],
                                     unsigned p,
-                                    ap_uint<ADDR_LENGTH> src,
-                                    ap_uint<ADDR_LENGTH> dst,
+                                    key_t src,
+                                    key_t dst,
                                     int total_words,
-                                    unsigned payload_base = 0x1000) {
-    if (total_words <= 0) total_words = 1;
+                                    unsigned payload_base = 0x1000)
+{
+    if (total_words <= 0)
+        total_words = 1;
     // header
-    axis_word hdr = make_header_total(src, dst, (ap_uint<PACKET_TOTAL_LENGTH>)total_words);
+    axis_word hdr = make_header_total(src, dst, total_words);
     rx[p].write(hdr);
     // payload beats
-    for (int i = 1; i < total_words; ++i) {
+    for (int i = 1; i < total_words; ++i)
+    {
         bool last = (i == total_words - 1);
         axis_word pl = make_payload_beat(payload_base + (unsigned)i, last);
         rx[p].write(pl);
@@ -192,28 +197,35 @@ static void inject_multiword_packet(axis_strm (&rx)[NUM_PORTS],
 static int drain_packet_beats(axis_strm &txPort,
                               axis_word dst_buf[],
                               int max_words,
-                              ap_uint<ADDR_LENGTH> &out_src,
-                              ap_uint<ADDR_LENGTH> &out_dst) {
-    if (txPort.size() == 0) return 0;
+                              key_t &out_src,
+                              key_t &out_dst)
+{
+    if (txPort.size() == 0)
+        return 0;
     int count = 0;
     // read until last=1 or until max_words reached
-    while (txPort.size() > 0 && count < max_words) {
+    while (txPort.size() > 0 && count < max_words)
+    {
         axis_word w = txPort.read();
         dst_buf[count++] = w;
-        if (count == 1) {
+        if (count == 1)
+        {
             // extract addresses from header beat
-            out_src = w.data(SRC_ADDR_START + ADDR_LENGTH - 1, SRC_ADDR_START);
-            out_dst = w.data(DST_ADDR_START + ADDR_LENGTH - 1, DST_ADDR_START);
+            out_src = get_src_key(w.data);
+            out_dst = get_dst_key(w.data);
         }
-        if (w.last) break;
+        if (w.last)
+            break;
     }
     return count;
 }
 
 // Print contents of packet (for debugging)
-static void print_packet_beats(axis_word buf[], int n) {
-    for (int i = 0; i < n; ++i) {
-        printf("  beat %d: data_low32=0x%08x last=%d\n", i, (unsigned)buf[i].data(31,0), (int)buf[i].last);
+static void print_packet_beats(axis_word buf[], int n)
+{
+    for (int i = 0; i < n; ++i)
+    {
+        printf("  beat %d: data_low32=0x%08x last=%d\n", i, (unsigned)get_flow_id(buf[i].data), (int)buf[i].last);
     }
 }
 
@@ -221,8 +233,10 @@ static void print_packet_beats(axis_word buf[], int n) {
 static void run_cycles(axis_strm (&rx)[NUM_PORTS],
                        axis_strm (&tx)[NUM_PORTS],
                        int cycles,
-                       ap_uint<1> &rst) {
-    for (int c = 0; c < cycles; ++c) {
+                       ap_uint<1> &rst)
+{
+    for (int c = 0; c < cycles; ++c)
+    {
         switch_top(rx, tx, rst);
         // for (int p = 0; p < NUM_PORTS; p++) {
         //     if (tx[p].size() > 0) {
@@ -235,12 +249,13 @@ static void run_cycles(axis_strm (&rx)[NUM_PORTS],
 // -----------------------------------------------------------------------------
 // Test bench main
 // -----------------------------------------------------------------------------
-int main() {
+int main()
+{
 
     axis_strm rx[NUM_PORTS];
     axis_strm tx[NUM_PORTS];
-#pragma HLS STREAM variable=rx depth=64
-#pragma HLS STREAM variable=tx depth=64
+#pragma HLS STREAM variable = rx depth = 64
+#pragma HLS STREAM variable = tx depth = 64
 
     ap_uint<1> reset_ctrl = 1;
 
@@ -257,22 +272,26 @@ int main() {
     printf("After injection: rx[1].size()=%d\n", (int)rx[1].size());
     run_cycles(rx, tx, 128, reset_ctrl);
     printf("After digest: rx[1].size()=%d\n", (int)rx[1].size());
-    for (unsigned p = 0; p < NUM_PORTS; ++p) {
+    for (unsigned p = 0; p < NUM_PORTS; ++p)
+    {
         printf("tx[%u].size()=%d\n", p, (int)tx[p].size());
     }
 
     bool flood_ok = true;
-    ap_uint<ADDR_LENGTH> src, dst;
+    key_t src, dst;
 
     // Expect one copy on every egress except port1
-    for (unsigned p = 0; p < NUM_PORTS; ++p) {
-        if (p == 1) continue;
+    for (unsigned p = 0; p < NUM_PORTS; ++p)
+    {
+        if (p == 1)
+            continue;
         bool got = false;
-        if (tx[p].size() > 0) {
+        if (tx[p].size() > 0)
+        {
             axis_word w = tx[p].read();
             got = true;
-            src = w.data(SRC_ADDR_START + ADDR_LENGTH - 1, SRC_ADDR_START);
-            dst = w.data(DST_ADDR_START + ADDR_LENGTH - 1, DST_ADDR_START);
+            src = get_src_key(w.data);
+            dst = get_dst_key(w.data);
         }
         flood_ok &= got && (dst == 0x2) && (src == 0x1);
         printf("got %u= %d\n", p, got ? 1 : 0);
@@ -288,15 +307,18 @@ int main() {
     run_cycles(rx, tx, 128, reset_ctrl);
 
     bool unicast_ok = false;
-    if (tx[1].size() > 0) {
+    if (tx[1].size() > 0)
+    {
         axis_word w = tx[1].read();
-        ap_uint<ADDR_LENGTH> s = w.data(SRC_ADDR_START + ADDR_LENGTH - 1, SRC_ADDR_START);
-        ap_uint<ADDR_LENGTH> d = w.data(DST_ADDR_START + ADDR_LENGTH - 1, DST_ADDR_START);
+        key_t s = get_src_key(w.data);
+        key_t d = get_dst_key(w.data);
         unicast_ok = (s == 0x2 && d == 0x1);
     }
     // Ensure no duplicates on other egresses
-    for (unsigned p = 0; p < NUM_PORTS; p++) {
-        if (p == 1) continue;
+    for (unsigned p = 0; p < NUM_PORTS; p++)
+    {
+        if (p == 1)
+            continue;
         unicast_ok &= (tx[p].size() == 0);
     }
     printf("[TB] Learning & unicast test : %s\n",
@@ -315,9 +337,12 @@ int main() {
     axis_word pkt_buf[128];
     int got_words = drain_packet_beats(tx[1], pkt_buf, 128, src, dst);
     bool multi_ok = (got_words == multi_len) && (src == 0x2) && (dst == 0x1);
-    if (!multi_ok) {
+    if (!multi_ok)
+    {
         printf("[TB] Multi-beat: expected %d beats, got %d\n", multi_len, got_words);
-    } else {
+    }
+    else
+    {
         printf("[TB] Multi-beat: got packet from src=0x%x dst=0x%x len=%d\n", (unsigned)src, (unsigned)dst, got_words);
     }
     // optional: print packet beats for debugging
@@ -337,21 +362,24 @@ int main() {
 
     // Drain first packet
     axis_word pktA[128];
-    ap_uint<ADDR_LENGTH> a_src, a_dst;
+    key_t a_src, a_dst;
     int a_words = drain_packet_beats(tx[1], pktA, 128, a_src, a_dst);
     // Drain second packet
     axis_word pktB[128];
-    ap_uint<ADDR_LENGTH> b_src, b_dst;
+    key_t b_src, b_dst;
     int b_words = drain_packet_beats(tx[1], pktB, 128, b_src, b_dst);
 
     bool order_ok = true;
     order_ok &= (a_words == 3) && (b_words == 2);
     order_ok &= (a_src == 0x2) && (a_dst == 0x1);
     order_ok &= (b_src == 0x2) && (b_dst == 0x1);
-    if (!order_ok) {
+    if (!order_ok)
+    {
         printf("[TB] Two-packet ordering FAIL: a_words=%d b_words=%d a_src=0x%x b_src=0x%x\n",
                a_words, b_words, (unsigned)a_src, (unsigned)b_src);
-    } else {
+    }
+    else
+    {
         printf("[TB] Two-packet ordering OK: A_len=%d B_len=%d\n", a_words, b_words);
     }
     printf("[TB] Consecutive packets to same dst test : %s\n", order_ok ? "PASS" : "FAIL");
@@ -369,19 +397,24 @@ int main() {
     run_cycles(rx, tx, 96, reset_ctrl);
 
     bool bcast_ok = true;
-    for (unsigned p = 0; p < NUM_PORTS; ++p) {
-        if (p == 0) {
+    for (unsigned p = 0; p < NUM_PORTS; ++p)
+    {
+        if (p == 0)
+        {
             // source should not get its own copy
             bcast_ok &= (tx[p].size() == 0);
             continue;
         }
         axis_word tmp_buf[128];
-        ap_uint<ADDR_LENGTH> s, d;
+        key_t s, d;
         int rc = drain_packet_beats(tx[p], tmp_buf, 128, s, d);
-        if (rc != bcast_len) {
+        if (rc != bcast_len)
+        {
             printf("[TB] Broadcast: port %u expected %d beats, got %d\n", p, bcast_len, rc);
             bcast_ok = false;
-        } else {
+        }
+        else
+        {
             // We don't assert addresses here because broadcast semantics in your design may encode addresses differently.
             printf("[TB] Broadcast: port %u got %d beats\n", p, rc);
         }
@@ -392,10 +425,13 @@ int main() {
     // Final summary
     // ----------------------------
     bool all_ok = flood_ok && unicast_ok && multi_ok && order_ok && bcast_ok;
-    if (all_ok) {
+    if (all_ok)
+    {
         printf("[TB] *** ALL TESTS PASSED ***\n");
         return 0;
-    } else {
+    }
+    else
+    {
         printf("[TB] *** SOME TESTS FAILED ***\n");
         return 1;
     }

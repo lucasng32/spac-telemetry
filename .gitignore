@@ -1,3 +1,6 @@
 packet_parser.cpp
 spac_compiler
 SPAC.pdf
+/Experiment
+.DS_Store
+*.log
