@@ -4,3 +4,6 @@ SPAC.pdf
 /Experiment
 .DS_Store
 *.log
+__pycache__
+/*_prj
+dse_auto_results.csv

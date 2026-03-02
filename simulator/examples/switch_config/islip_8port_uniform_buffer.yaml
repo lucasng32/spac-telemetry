@@ -1,0 +1,8 @@
+num_ports: 8
+addr_length: 4
+hash_module_type: FullLookupTable
+buffer_type: NBuffersPerPort
+scheduler_type: iSLIP
+clock_frequency_mhz: 200.0
+axis_data_width: 512
+global_voq_size: 128

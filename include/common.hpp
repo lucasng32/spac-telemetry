@@ -7,7 +7,6 @@
 #include "spac_parameters.hpp"
 
 // Queue Settings
-constexpr int MAX_QUEUE_DEPTH_LOG = 3;
 constexpr int MAX_QUEUE_DEPTH = 1 << MAX_QUEUE_DEPTH_LOG; // Max queue size for VOQ, must be power of 2 for quick mod
 
 #ifdef SPAC_DATA_WIDTH
@@ -33,9 +32,6 @@ namespace utils
         return head == tail;
     }
 }
-
-// Global Settings for each module
-constexpr int NUM_PORTS = 4; // Alveo U45N support 8 ports in breakout mode
 
 enum class HashModuleType
 {
@@ -105,10 +101,11 @@ struct metadata
     ap_uint<utils::req_bits(NUM_PORTS)> dst_port; // Destination port
     ap_uint<1> broadcast;                         // Broadcast sign, use when dst port is unknown
     ap_uint<1> valid;                             // Valid sign, may use for checksum in the future
+    ap_uint<16> pkt_len;                          // Packet length in bytes, may use for weighted sketch in the future
     metadata() {}
     metadata(key_t src_key, key_t dst_key, flow_id_t fid, ap_uint<utils::req_bits(NUM_PORTS)> dp,
-             ap_uint<1> bd, ap_uint<1> v)
-        : src_key(src_key), dst_key(dst_key), flow_id(fid), dst_port(dp), broadcast(bd), valid(v) {}
+             ap_uint<1> bd, ap_uint<1> v, ap_uint<16> pkt_len = 0)
+        : src_key(src_key), dst_key(dst_key), flow_id(fid), dst_port(dp), broadcast(bd), valid(v), pkt_len(pkt_len) {}
 };
 
 typedef hls::stream<metadata> meta_strm;

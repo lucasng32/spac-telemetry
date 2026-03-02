@@ -6,9 +6,9 @@ int main()
 {
     // 1. Custom Protocol Definition
     NB::Layout pkt;
-    auto src = pkt.add_field<uint8_t>("src", 2);
-    auto dst = pkt.add_field<uint8_t>("dst", 2);
-    auto seq = pkt.add_field<uint8_t>("seq", 2);
+    auto src = pkt.add_field<uint8_t>("src", 5);
+    auto dst = pkt.add_field<uint8_t>("dst", 5);
+    auto seq = pkt.add_field<uint8_t>("seq", 5);
 
     // 2. Semantic Binding
     set_forwarding_keys({src}, {dst});
@@ -16,9 +16,12 @@ int main()
     compile_lib();
 
     SwitchConfig sw;
-    sw.hash_policy = HashModuleType::MultiBankHash;
-    sw.buffer_policy = BufferType::NBuffersPerPort;
-    sw.scheduler = SchedulerType::iSLIP;
+    sw.hash_policy = SPAC::Auto;
+    sw.buffer_policy = SPAC::Auto;
+    sw.scheduler = SPAC::Auto;
+    sw.num_ports = 8;
+    sw.topology_file = "simulator/examples/topology/dse_8nodes.csv";
+    sw.trace_file = "simulator/examples/trace/burst_traffic.csv";
 
     compile_parameters(sw);
 

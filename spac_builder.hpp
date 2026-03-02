@@ -7,6 +7,8 @@
 #include <fstream>
 #include <vector>
 #include <variant>
+#include <sstream>
+#include <limits>
 
 using builder::dyn_var;
 using builder::static_var;
@@ -87,6 +89,11 @@ namespace SPAC
         BufferPolicy buffer_policy = Auto;
         SchedulerPolicy scheduler = Auto;
         std::vector<KernelConfig> kernels;
+        int num_ports = 4;
+        std::string topology_file;
+        std::string trace_file;
+        int max_queue_depth_log = 3;
+        int data_width = 512;
 
         KernelConfig &attach_kernel(std::string name, std::string src)
         {
@@ -94,6 +101,117 @@ namespace SPAC
             return kernels.back();
         }
     };
+
+    std::vector<std::string> split_csv(const std::string &line)
+    {
+        std::vector<std::string> result;
+        std::stringstream ss(line);
+        std::string item;
+        while (std::getline(ss, item, ','))
+        {
+            result.push_back(item);
+        }
+        return result;
+    }
+
+    void resolve_auto_dse(SwitchConfig &sw)
+    {
+        std::cout << "running DSE!" << std::endl;
+        bool have_auto = std::holds_alternative<AutoType>(sw.hash_policy) || std::holds_alternative<AutoType>(sw.buffer_policy) || std::holds_alternative<AutoType>(sw.scheduler);
+        if (!have_auto)
+            return;
+        std::string dse_output_file = "dse_auto_results.csv";
+        std::string cmd = "python3 dse_scanner.py -t " + sw.topology_file + " -r " + sw.trace_file + " -o " + dse_output_file;
+        std::cout << cmd << std::endl;
+        if (system(cmd.c_str()) != 0)
+        {
+            std::cerr << "Error: DSE scanner failed to execute." << std::endl;
+            return;
+        }
+        std::ifstream infile(dse_output_file);
+        if (!infile.is_open())
+        {
+            std::cerr << "Error: Failed to open DSE output file." << std::endl;
+            return;
+        }
+        std::string line;
+        std::getline(infile, line);
+        auto headers = split_csv(line);
+
+        int hash_idx = -1, buffer_idx = -1, sched_idx = -1;
+        int ports_idx = -1, width_idx = -1, qdepth_idx = -1;
+        int drops_idx = -1, latency_idx = -1, overflow_idx = -1;
+        for (size_t i = 0; i < headers.size(); i++)
+        {
+            if (headers[i] == "hash_module_type")
+                hash_idx = i;
+            else if (headers[i] == "buffer_type")
+                buffer_idx = i;
+            else if (headers[i] == "scheduler_type")
+                sched_idx = i;
+            else if (headers[i] == "num_ports")
+                ports_idx = i;
+            else if (headers[i] == "axis_data_width")
+                width_idx = i;
+            else if (headers[i] == "queue_depth_log")
+                qdepth_idx = i;
+            else if (headers[i] == "packets_dropped")
+                drops_idx = i;
+            else if (headers[i] == "avg_latency_ns")
+                latency_idx = i;
+            else if (headers[i] == "voq_overflow")
+                overflow_idx = i;
+        }
+        std::string best_hash, best_buffer, best_sched;
+        int best_width = 512, best_qdepth = 3;
+        float min_latency = std::numeric_limits<float>::max();
+        bool found_valid = false;
+        while (std::getline(infile, line))
+        {
+            auto cols = split_csv(line);
+            int drops = std::stoi(cols[drops_idx]);
+            float latency = std::stof(cols[latency_idx]);
+            std::string overflow = cols[overflow_idx];
+
+            if (drops == 0 && overflow == "False" && latency <= min_latency)
+            {
+                min_latency = latency;
+                best_hash = cols[hash_idx];
+                best_buffer = cols[buffer_idx];
+                best_sched = cols[sched_idx];
+                best_qdepth = std::stoi(cols[qdepth_idx]);
+                best_width = std::stoi(cols[width_idx]);
+                found_valid = true;
+            }
+        }
+        if (found_valid)
+        {
+            sw.data_width = best_width;
+            sw.max_queue_depth_log = best_qdepth;
+
+            if (std::holds_alternative<AutoType>(sw.hash_policy))
+            {
+                sw.hash_policy = (best_hash.find("MultiBank") != std::string::npos) ? HashModuleType::MultiBankHash : HashModuleType::FullLookupTable;
+            }
+            if (std::holds_alternative<AutoType>(sw.buffer_policy))
+            {
+                sw.buffer_policy = (best_buffer.find("NBuffers") != std::string::npos) ? BufferType::NBuffersPerPort : BufferType::OneBufferPerPort;
+            }
+            if (std::holds_alternative<AutoType>(sw.scheduler))
+            {
+                if (best_sched.find("iSLIP") != std::string::npos)
+                    sw.scheduler = SchedulerType::iSLIP;
+                else if (best_sched.find("EDRRM") != std::string::npos)
+                    sw.scheduler = SchedulerType::EDRRM;
+                else
+                    sw.scheduler = SchedulerType::RoundRobin;
+            }
+        }
+        else
+        {
+            std::cout << "[SPAC-DSE] No zero-drop config found. Falling back to defaults.\n";
+        }
+    }
 
     void compile_lib(std::string output_file = "packet.hpp")
     {
@@ -183,8 +301,10 @@ namespace SPAC
         std::cout << "[SPAC] Generated " << output_file << std::endl;
     }
 
-    void compile_parameters(const SwitchConfig &sw, std::string filename = "spac_parameters.hpp")
+    void compile_parameters(SwitchConfig sw, std::string filename = "spac_parameters.hpp")
     {
+        resolve_auto_dse(sw);
+
         std::ofstream out(filename);
         out << "#pragma once\n\n";
 
@@ -250,6 +370,10 @@ namespace SPAC
                 hash_str = "HashModuleType::FullLookupTable";
         }
         out << "#define SPAC_HASH_TYPE " << hash_str << "\n";
+
+        out << "#define MAX_QUEUE_DEPTH_LOG " << std::to_string(sw.max_queue_depth_log) << "\n";
+        out << "#define SPAC_DATA_WIDTH " << std::to_string(sw.data_width) << "\n";
+        out << "#define NUM_PORTS " << std::to_string(sw.num_ports) << "\n";
 
         std::cout << "[SPAC] Generated " << filename << " based on configuration.\n";
     }
