@@ -1,6 +1,6 @@
 #pragma once
 
-#define SPAC_SCHED_TYPE SchedulerType::RoundRobin
+#define SPAC_SCHED_TYPE SchedulerType::iSLIP
 #define SPAC_BUFFER_TYPE BufferType::NBuffersPerPort
 #define SPAC_HASH_TYPE HashModuleType::MultiBankHash
 #define MAX_QUEUE_DEPTH_LOG 4

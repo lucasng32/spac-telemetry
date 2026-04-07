@@ -2,7 +2,7 @@
 #include "stdio.h"
 #include "scheduler.hpp"
 
-// nb1p: N buffers (one per source port). Each buffer is shared by its 8 VOQs.
+// nb1p (Hybrid): Dedicated Pointer Queues + Source-Shared Data Buffer.
 static axis_wordi data_buffer[NUM_PORTS][MAX_QUEUE_DEPTH];
 static ap_uint<NUM_PORTS> bitmap_buffer[NUM_PORTS][MAX_QUEUE_DEPTH];
 static ap_uint<utils::req_bits(MAX_QUEUE_DEPTH)> voq[NUM_PORTS][NUM_PORTS][MAX_QUEUE_DEPTH];
@@ -53,14 +53,13 @@ void scheduler_nb1p_iSLIP(
 ) {
     #pragma HLS PIPELINE II=3
     #pragma HLS INLINE off
+    
     #pragma HLS ARRAY_PARTITION variable=data_buffer dim=1 complete
     #pragma HLS ARRAY_PARTITION variable=bitmap_buffer dim=1 complete
     #pragma HLS ARRAY_PARTITION variable=voq dim=1 complete
     #pragma HLS ARRAY_PARTITION variable=voq dim=2 complete
-    #pragma HLS ARRAY_PARTITION variable=voq_head dim=1 complete
-    #pragma HLS ARRAY_PARTITION variable=voq_head dim=2 complete
-    #pragma HLS ARRAY_PARTITION variable=voq_tail dim=1 complete
-    #pragma HLS ARRAY_PARTITION variable=voq_tail dim=2 complete
+    #pragma HLS ARRAY_PARTITION variable=voq_head dim=0 complete
+    #pragma HLS ARRAY_PARTITION variable=voq_tail dim=0 complete
     #pragma HLS ARRAY_PARTITION variable=free_addr dim=1 complete
     #pragma HLS ARRAY_PARTITION variable=free_addr_head dim=1 complete
     #pragma HLS ARRAY_PARTITION variable=free_addr_tail dim=1 complete
@@ -114,14 +113,17 @@ void scheduler_nb1p_iSLIP(
 
     bool free_list_empty[NUM_PORTS];
     bool voq_empty[NUM_PORTS][NUM_PORTS];
+    bool voq_full[NUM_PORTS][NUM_PORTS];
     #pragma HLS ARRAY_PARTITION variable=free_list_empty complete
     #pragma HLS ARRAY_PARTITION variable=voq_empty dim=0 complete
+    #pragma HLS ARRAY_PARTITION variable=voq_full dim=0 complete
     for (int sp = 0; sp < NUM_PORTS; sp++) {
     #pragma HLS UNROLL
         free_list_empty[sp] = utils::is_empty(free_addr_head[sp], free_addr_tail[sp]);
         for (int dp = 0; dp < NUM_PORTS; dp++) {
         #pragma HLS UNROLL
             voq_empty[sp][dp] = utils::is_empty(voq_head[sp][dp], voq_tail[sp][dp]);
+            voq_full[sp][dp]  = utils::is_full(voq_head[sp][dp], voq_tail[sp][dp]);
         }
     }
 
@@ -140,41 +142,64 @@ void scheduler_nb1p_iSLIP(
                 if (!IDLE_meta_valid[sp] && !meta_after_hash[sp].empty()) {
                     IDLE_meta_valid[sp] = 1;
                     meta_after_hash[sp].read(IDLE_meta[sp]);
-                }
+                } 
                 if (!IDLE_data_valid[sp] && !data_after_rx[sp].empty()) {
                     IDLE_data_valid[sp] = 1;
                     data_after_rx[sp].read(IDLE_data[sp]);
                 }
                 if (IDLE_meta_valid[sp] && IDLE_data_valid[sp]) {
-                    need_enqueue = true;
-                    cur_meta = IDLE_meta[sp];
-                    cur_word = IDLE_data[sp];
-                    IDLE_data_valid[sp] = false;
-                    IDLE_meta_valid[sp] = false;
-                    if (cur_meta.broadcast) {
-                        digest_states[sp] = cur_word.last ? IDLE : PROCESSING_BROADCAST;
-                        mask = ~((ap_uint<NUM_PORTS>)1 << sp);
+                    ap_uint<NUM_PORTS> temp_mask;
+                    if (IDLE_meta[sp].broadcast) {
+                        temp_mask = ~((ap_uint<NUM_PORTS>)1 << sp);
                     } else {
-                        digest_dp[sp] = cur_meta.dst_port;
-                        digest_states[sp] = cur_word.last ? IDLE : PROCESSING_UNICAST;
-                        mask = ((ap_uint<NUM_PORTS>)1 << digest_dp[sp]);
+                        temp_mask = ((ap_uint<NUM_PORTS>)1 << IDLE_meta[sp].dst_port);
+                    }
+
+                    bool full = false;
+                    for (int dp = 0; dp < NUM_PORTS; dp++) {
+                    #pragma HLS UNROLL
+                        if (temp_mask[dp] && voq_full[sp][dp]) full = true;
+                    }
+
+                    if (!full) {
+                        need_enqueue = true;
+                        cur_meta = IDLE_meta[sp];
+                        cur_word = IDLE_data[sp];
+                        IDLE_data_valid[sp] = false;
+                        IDLE_meta_valid[sp] = false;
+                        mask = temp_mask;
+                        if (cur_meta.broadcast) {
+                            digest_states[sp] = cur_word.last ? IDLE : PROCESSING_BROADCAST;
+                        } else {
+                            digest_dp[sp] = cur_meta.dst_port;
+                            digest_states[sp] = cur_word.last ? IDLE : PROCESSING_UNICAST;
+                        }
                     }
                 }
                 break;
             case PROCESSING_UNICAST:
                 if (!data_after_rx[sp].empty()) {
-                    need_enqueue = true;
-                    data_after_rx[sp].read(cur_word);
-                    if (cur_word.last) digest_states[sp] = IDLE;
                     mask = ((ap_uint<NUM_PORTS>)1 << digest_dp[sp]);
+                    if (!voq_full[sp][digest_dp[sp]]) {
+                        need_enqueue = true;
+                        data_after_rx[sp].read(cur_word);
+                        if (cur_word.last) digest_states[sp] = IDLE;
+                    }
                 }
                 break;
             case PROCESSING_BROADCAST:
                 if (!data_after_rx[sp].empty()) {
-                    need_enqueue = true;
-                    data_after_rx[sp].read(cur_word);
-                    if (cur_word.last) digest_states[sp] = IDLE;
                     mask = ~((ap_uint<NUM_PORTS>)1 << sp);
+                    bool b_full = false;
+                    for (int dp = 0; dp < NUM_PORTS; dp++) {
+                    #pragma HLS UNROLL
+                        if (mask[dp] && voq_full[sp][dp]) b_full = true;
+                    }
+                    if (!b_full) {
+                        need_enqueue = true;
+                        data_after_rx[sp].read(cur_word);
+                        if (cur_word.last) digest_states[sp] = IDLE;
+                    }
                 }
                 break;
         }
@@ -195,7 +220,7 @@ void scheduler_nb1p_iSLIP(
         if (tx_busy[dp]) {
             int sp = tx_serving_sp[dp];
             if (!voq_empty[sp][dp]) {
-                grant[dp] = sp; // keep serving
+                grant[dp] = sp; 
             } else {
                 grant[dp] = -1;
             }
@@ -267,8 +292,8 @@ void scheduler_nb1p_iSLIP(
     }
 
     axis_wordi tx_send_data[NUM_PORTS];
-    bool continue_serving[NUM_PORTS] = {0};
-    #pragma HLS ARRAY_PARTITION variable=continue_serving complete
+    bool continue_serving_dp[NUM_PORTS] = {0};
+    #pragma HLS ARRAY_PARTITION variable=continue_serving_dp complete
     #pragma HLS ARRAY_PARTITION variable=tx_send_data complete
 
     for (int sp = 0; sp < NUM_PORTS; sp++) {
@@ -276,16 +301,21 @@ void scheduler_nb1p_iSLIP(
         if (accept[sp] == -1) continue;
         int dp = accept[sp];
 
-        // ensure consistency with grant or ongoing tx
         if (grant[dp] != sp && !(tx_busy[dp] && tx_serving_sp[dp] == sp)) continue;
 
-        int head = voq_head[sp][dp];
-        int data_addr = voq[sp][dp][head];
-        voq_head[sp][dp] = head + 1;
+        int addr_choices[NUM_PORTS];
+        #pragma HLS ARRAY_PARTITION variable=addr_choices complete
+        for (int i = 0; i < NUM_PORTS; i++) {
+        #pragma HLS UNROLL
+            addr_choices[i] = voq[sp][i][voq_head[sp][i]];
+        }
+
+        int data_addr = addr_choices[dp];
+        voq_head[sp][dp] = voq_head[sp][dp] + 1;
 
         axis_wordi data = data_buffer[sp][data_addr];
         sp_busy[sp] = data.last ? ap_uint<1>(0) : ap_uint<1>(1);
-        if (!data.last) continue_serving[dp] = 1;
+        if (!data.last) continue_serving_dp[dp] = 1;
 
         bitmap_buffer[sp][data_addr] ^= ((ap_uint<NUM_PORTS>)1 << dp);
         if (bitmap_buffer[sp][data_addr] == 0) {
@@ -302,8 +332,8 @@ void scheduler_nb1p_iSLIP(
     #pragma HLS UNROLL
         if (tx_send_sp[dp] != -1) {
             tx[dp].write(tx_send_data[dp]);
-            tx_busy[dp] = continue_serving[dp] ? ap_uint<1>(1) : ap_uint<1>(0);
-            if (continue_serving[dp]) {
+            tx_busy[dp] = continue_serving_dp[dp] ? ap_uint<1>(1) : ap_uint<1>(0);
+            if (continue_serving_dp[dp]) {
                 tx_serving_sp[dp] = tx_send_sp[dp];
             }
         }
