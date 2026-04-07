@@ -3,8 +3,9 @@
 #include <hls_stream.h>
 #include <ap_int.h>
 
-#include "packet.hpp"
 #include "spac_parameters.hpp"
+#include "packet.hpp"
+
 
 // Queue Settings
 constexpr int MAX_QUEUE_DEPTH = 1 << MAX_QUEUE_DEPTH_LOG; // Max queue size for VOQ, must be power of 2 for quick mod
@@ -95,15 +96,15 @@ typedef hls::stream<axis_wordi> axis_strmi;
 // Meta data info, Extracted Info mations, src port omitted as it is iterated in top
 struct metadata
 {
-    key_t src_key;
-    key_t dst_key;
-    flow_id_t flow_id;
+    spac_key_t src_key;
+    spac_key_t dst_key;
+    spac_flow_id_t flow_id;
     ap_uint<utils::req_bits(NUM_PORTS)> dst_port; // Destination port
     ap_uint<1> broadcast;                         // Broadcast sign, use when dst port is unknown
     ap_uint<1> valid;                             // Valid sign, may use for checksum in the future
     ap_uint<16> pkt_len;                          // Packet length in bytes, may use for weighted sketch in the future
     metadata() {}
-    metadata(key_t src_key, key_t dst_key, flow_id_t fid, ap_uint<utils::req_bits(NUM_PORTS)> dp,
+    metadata(spac_key_t src_key, spac_key_t dst_key, spac_flow_id_t fid, ap_uint<utils::req_bits(NUM_PORTS)> dp,
              ap_uint<1> bd, ap_uint<1> v, ap_uint<16> pkt_len = 0)
         : src_key(src_key), dst_key(dst_key), flow_id(fid), dst_port(dp), broadcast(bd), valid(v), pkt_len(pkt_len) {}
 };

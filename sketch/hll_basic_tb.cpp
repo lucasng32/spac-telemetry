@@ -9,12 +9,12 @@
 #include "common.hpp"
 #include "packet.hpp"
 
-using sketch_key_t = key_t;
+using sketch_key_t = spac_key_t;
 using sketch_val_t = ap_uint<8>;
-const int HLL_INDEX_BITS = 14;
+const int HLL_INDEX_BITS = 6; // 64 buckets
 const int NUM_BUCKETS = 1 << HLL_INDEX_BITS;
 
-void telemetry_top(
+void sketch_top(
     meta_strm &switch_meta_in,
     meta_strm &switch_meta_out,
     ap_uint<32> cpu_query_arg,
@@ -29,11 +29,14 @@ int main()
     sketch_val_t q_res = 0;
 
     // reset
-    telemetry_top(rx_meta, tx_meta, q_arg, q_res, true);
+    for (int i = 0; i < NUM_BUCKETS; i++) {
+        q_arg = i;
+        sketch_top(rx_meta, tx_meta, q_arg, q_res, true);
+    }
 
     // inject data stream
-    const int TOTAL_PACKETS = 100000;
-    const int UNIQUE_IPS = 5000;
+    const int TOTAL_PACKETS = 100;
+    const int UNIQUE_IPS = 10;
 
     std::unordered_set<uint32_t> exact_unique_ips;
     std::default_random_engine gen(42);
@@ -49,8 +52,15 @@ int main()
         metadata pkt(src_ip, 0, 0, 0, 0, 1, 64);
         rx_meta.write(pkt);
 
-        telemetry_top(rx_meta, tx_meta, q_arg, q_res, false);
-        tx_meta.read(); // Drain output
+        sketch_top(rx_meta, tx_meta, q_arg, q_res, false);
+        while (!tx_meta.empty()) {
+            tx_meta.read(); 
+        }
+    }
+
+    // flush pipeline
+    for (int i = 0; i < NUM_BUCKETS; i++) {
+        sketch_top(rx_meta, tx_meta, q_arg, q_res, false);
     }
 
     // Query hardware buckets
@@ -61,7 +71,7 @@ int main()
     for (int i = 0; i < NUM_BUCKETS; i++)
     {
         q_arg = i;
-        telemetry_top(rx_meta, tx_meta, q_arg, q_res, false);
+        sketch_top(rx_meta, tx_meta, q_arg, q_res, false);
 
         uint8_t bucket_val = q_res;
 

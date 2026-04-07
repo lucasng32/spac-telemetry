@@ -133,8 +133,8 @@
 // Create a header beat for a packet of `words` total beats (including header).
 // last == 1 only if words == 1.
 static axis_word make_header_total(
-    key_t src,
-    key_t dst,
+    spac_key_t src,
+    spac_key_t dst,
     int words)
 {
     axis_word w;
@@ -162,8 +162,8 @@ static axis_word make_payload_beat(unsigned seq_id, bool last)
 // Inject a single-word packet into ingress port p
 static void inject_packet(axis_strm (&rx)[NUM_PORTS],
                           unsigned p,
-                          key_t src,
-                          key_t dst)
+                          spac_key_t src,
+                          spac_key_t dst)
 {
     axis_word hdr = make_header_total(src, dst, 1);
     rx[p].write(hdr);
@@ -173,8 +173,8 @@ static void inject_packet(axis_strm (&rx)[NUM_PORTS],
 // total_words >= 1, header is the first beat, then (total_words-1) payload beats
 static void inject_multiword_packet(axis_strm (&rx)[NUM_PORTS],
                                     unsigned p,
-                                    key_t src,
-                                    key_t dst,
+                                    spac_key_t src,
+                                    spac_key_t dst,
                                     int total_words,
                                     unsigned payload_base = 0x1000)
 {
@@ -197,8 +197,8 @@ static void inject_multiword_packet(axis_strm (&rx)[NUM_PORTS],
 static int drain_packet_beats(axis_strm &txPort,
                               axis_word dst_buf[],
                               int max_words,
-                              key_t &out_src,
-                              key_t &out_dst)
+                              spac_key_t &out_src,
+                              spac_key_t &out_dst)
 {
     if (txPort.size() == 0)
         return 0;
@@ -278,7 +278,7 @@ int main()
     }
 
     bool flood_ok = true;
-    key_t src, dst;
+    spac_key_t src, dst;
 
     // Expect one copy on every egress except port1
     for (unsigned p = 0; p < NUM_PORTS; ++p)
@@ -310,8 +310,8 @@ int main()
     if (tx[1].size() > 0)
     {
         axis_word w = tx[1].read();
-        key_t s = get_src_key(w.data);
-        key_t d = get_dst_key(w.data);
+        spac_key_t s = get_src_key(w.data);
+        spac_key_t d = get_dst_key(w.data);
         unicast_ok = (s == 0x2 && d == 0x1);
     }
     // Ensure no duplicates on other egresses
@@ -362,11 +362,11 @@ int main()
 
     // Drain first packet
     axis_word pktA[128];
-    key_t a_src, a_dst;
+    spac_key_t a_src, a_dst;
     int a_words = drain_packet_beats(tx[1], pktA, 128, a_src, a_dst);
     // Drain second packet
     axis_word pktB[128];
-    key_t b_src, b_dst;
+    spac_key_t b_src, b_dst;
     int b_words = drain_packet_beats(tx[1], pktB, 128, b_src, b_dst);
 
     bool order_ok = true;
@@ -406,7 +406,7 @@ int main()
             continue;
         }
         axis_word tmp_buf[128];
-        key_t s, d;
+        spac_key_t s, d;
         int rc = drain_packet_beats(tx[p], tmp_buf, 128, s, d);
         if (rc != bcast_len)
         {

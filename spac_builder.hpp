@@ -226,23 +226,24 @@ namespace SPAC
 
         std::ofstream out(output_file);
         out << "#ifndef SPAC_PACKET_HPP\n#define SPAC_PACKET_HPP\n\n";
-        out << "#include <ap_int.h>\n\n";
+        out << "#include <ap_int.h>\n";
+        out << "#include \"spac_parameters.hpp\"\n\n";
 
         out << "constexpr int KEY_WIDTH = " << key_width << ";\n";
         out << "constexpr int FLOW_ID_WIDTH = " << flow_id_width << ";\n\n";
 
-        out << "typedef ap_uint<KEY_WIDTH> key_t;\n";
-        out << "typedef ap_uint<FLOW_ID_WIDTH> flow_id_t;\n\n";
+        out << "typedef ap_uint<KEY_WIDTH> spac_key_t;\n";
+        out << "typedef ap_uint<FLOW_ID_WIDTH> spac_flow_id_t;\n\n";
 
         auto emit_key_getter = [&](std::string func_name, std::vector<NB::Field> &fields)
         {
-            out << "inline key_t " << func_name << "(ap_uint<512> data) {\n";
+            out << "inline spac_key_t " << func_name << "(ap_uint<SPAC_DATA_WIDTH> data) {\n";
             out << "    #pragma HLS INLINE\n";
-            out << "    key_t key = 0;\n";
+            out << "    spac_key_t key = 0;\n";
             int shift = 0;
             for (auto it = fields.rbegin(); it != fields.rend(); ++it)
             {
-                out << "    key |= (key_t(data.range(" << (it->offset + it->width - 1)
+                out << "    key |= (spac_key_t(data.range(" << (it->offset + it->width - 1)
                     << ", " << it->offset << ")) << " << shift << ");\n";
                 shift += it->width;
             }
@@ -251,7 +252,7 @@ namespace SPAC
 
         auto emit_key_setter = [&](std::string func_name, std::vector<NB::Field> &fields, int total_width)
         {
-            out << "inline void " << func_name << "(ap_uint<512> &data, key_t key) {\n";
+            out << "inline void " << func_name << "(ap_uint<SPAC_DATA_WIDTH> &data, spac_key_t key) {\n";
             out << "    #pragma HLS INLINE\n";
 
             int current_shift = total_width;
@@ -273,12 +274,12 @@ namespace SPAC
 
         // Flow ID getters/setters (optional)
 
-        out << "inline flow_id_t get_flow_id(ap_uint<512> data) {\n";
+        out << "inline spac_flow_id_t get_flow_id(ap_uint<SPAC_DATA_WIDTH> data) {\n";
         out << "    #pragma HLS INLINE\n";
         if (ctx.flow_id_set)
         {
             NB::Field &f = ctx.flow_id;
-            out << "    return flow_id_t(data.range("
+            out << "    return spac_flow_id_t(data.range("
                 << (f.offset + f.width - 1) << ", " << f.offset << "));\n";
         }
         else
@@ -287,7 +288,9 @@ namespace SPAC
         }
         out << "}\n\n";
 
-        out << "inline void set_flow_id(ap_uint<512> &data, flow_id_t flow_id) {\n";
+        out << "inline void set_flow_id(ap_uint<SPAC_DATA_WIDTH> &data, spac_flow_id_t flow_id) {\n";
+
+
         out << "    #pragma HLS INLINE\n";
         if (ctx.flow_id_set)
         {

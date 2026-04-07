@@ -2,7 +2,7 @@
 #include "common.hpp"
 #include "packet.hpp"
 
-typedef flow_id_t sketch_key_t;
+typedef spac_flow_id_t sketch_key_t;
 typedef ap_uint<32> sketch_val_t;
 
 void sketch_top(
@@ -26,21 +26,23 @@ int main()
 
     std::cout << "[Data] Injecting metadata packets..." << std::endl;
 
-    // metadata(src_key, dst_key, flow_id, dst_port, broadcast, valid)
-    metadata pkt1(0, 0, 1, 0, 0, 1); // flow_id = 1
-    metadata pkt2(0, 0, 1, 0, 0, 1); // flow_id = 1
-    metadata pkt3(0, 0, 2, 0, 0, 1); // flow_id = 2
-    metadata pkt4(0, 0, 1, 0, 0, 1); // flow_id = 1
+    // metadata(src_key, dst_key, flow_id, dst_port, broadcast, valid, pkt_len)
+    metadata pkt1(0, 0, 1, 0, 0, 1, 1); // flow_id = 1
+    metadata pkt2(0, 0, 1, 0, 0, 1, 1); // flow_id = 1
+    metadata pkt3(0, 0, 2, 0, 0, 1, 1); // flow_id = 2
+    metadata pkt4(0, 0, 1, 0, 0, 1, 1); // flow_id = 1
 
     rx_meta.write(pkt1);
     rx_meta.write(pkt2);
     rx_meta.write(pkt3);
     rx_meta.write(pkt4);
 
-    for (int i = 0; i < 4; i++)
+    // Run more cycles to ensure DATAFLOW processes all packets through stages
+    for (int i = 0; i < 16; i++)
     {
         sketch_top(rx_meta, tx_meta, q_key, q_val, false);
     }
+
 
     while (!tx_meta.empty())
     {

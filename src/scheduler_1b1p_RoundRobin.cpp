@@ -57,47 +57,6 @@ void scheduler_1b1p_RoundRobin(
     #pragma HLS ARRAY_PARTITION variable=voq_head dim=1 complete
     #pragma HLS ARRAY_PARTITION variable=voq_head dim=2 complete
     #pragma HLS ARRAY_PARTITION variable=voq_tail dim=1 complete
-    #pragma HLS ARRAY_PARTITION variable=voq_tail dim=2 complete
-    #pragma HLS ARRAY_PARTITION variable=free_addr dim=1 complete
-    #pragma HLS ARRAY_PARTITION variable=free_addr_head dim=1 complete
-    #pragma HLS ARRAY_PARTITION variable=free_addr_tail dim=1 complete
-    #pragma HLS BIND_STORAGE variable=data_buffer type=RAM_T2P impl=BRAM
-    #pragma HLS BIND_STORAGE variable=bitmap_buffer type=RAM_T2P impl=BRAM
-    #pragma HLS BIND_STORAGE variable=free_addr type=RAM_T2P impl=BRAM
-    #pragma HLS BIND_STORAGE variable=voq         type=RAM_T2P impl=BRAM
-    #pragma HLS ARRAY_PARTITION variable=digest_states   complete
-    #pragma HLS ARRAY_PARTITION variable=digest_dp       complete
-    #pragma HLS ARRAY_PARTITION variable=tx_busy         complete
-    #pragma HLS ARRAY_PARTITION variable=tx_serving_sp   complete
-    #pragma HLS ARRAY_PARTITION variable=tx_next_sp      complete
-    #pragma HLS ARRAY_PARTITION variable=sp_busy         complete
-    #pragma HLS DEPENDENCE variable=voq intra false
-    #pragma HLS DEPENDENCE variable=data_buffer inter false
-    #pragma HLS DEPENDENCE variable=data_buffer intra false
-    #pragma HLS DEPENDENCE variable=free_addr intra false
-    #pragma HLS DEPENDENCE variable=free_addr inter false
-    #pragma HLS DEPENDENCE variable=tx_busy intra false
-    #pragma HLS DEPENDENCE variable=tx_busy inter false
-    #pragma HLS DEPENDENCE variable=sp_busy intra false
-    #pragma HLS DEPENDENCE variable=sp_busy inter false
-    #pragma HLS DEPENDENCE variable=bitmap_buffer intra false
-    #pragma HLS DEPENDENCE variable=bitmap_buffer inter false
-    #pragma HLS DEPENDENCE variable=free_addr_head intra false
-    #pragma HLS DEPENDENCE variable=free_addr_head inter false
-    #pragma HLS DEPENDENCE variable=free_addr_tail intra false
-    #pragma HLS DEPENDENCE variable=free_addr_tail inter false
-    #pragma HLS DEPENDENCE variable=voq_head intra false
-    #pragma HLS DEPENDENCE variable=voq_head inter false
-    #pragma HLS DEPENDENCE variable=voq_tail intra false
-    #pragma HLS DEPENDENCE variable=voq_tail inter false
-    #pragma HLS DEPENDENCE variable=tx_serving_sp intra false
-    #pragma HLS DEPENDENCE variable=tx_serving_sp inter false
-    #pragma HLS DEPENDENCE variable=tx_next_sp intra false
-    #pragma HLS DEPENDENCE variable=tx_next_sp inter false
-    #pragma HLS DEPENDENCE variable=digest_states intra false
-    #pragma HLS DEPENDENCE variable=digest_states inter false
-
-
     static metadata IDLE_meta[NUM_PORTS];
     static axis_wordi IDLE_data[NUM_PORTS];
     static bool IDLE_meta_valid[NUM_PORTS];
@@ -209,8 +168,6 @@ void scheduler_1b1p_RoundRobin(
     // output transmission
     int asked[NUM_PORTS];
     #pragma HLS ARRAY_PARTITION variable=asked complete
-    #pragma HLS DEPENDENCE variable=asked intra false
-    #pragma HLS DEPENDENCE variable=asked inter false
     for (int sp = 0; sp < NUM_PORTS; sp++) {
     #pragma HLS UNROLL
         asked[sp] = -1; // default value for not asked
@@ -243,8 +200,6 @@ void scheduler_1b1p_RoundRobin(
     }
     int tx_send_sp[NUM_PORTS];
     #pragma HLS ARRAY_PARTITION variable=tx_send_sp complete
-    #pragma HLS DEPENDENCE variable=tx_send_sp intra false
-    #pragma HLS DEPENDENCE variable=tx_send_sp inter false
     for (int dp = 0; dp < NUM_PORTS; dp++) {
     #pragma HLS UNROLL
         tx_send_sp[dp] = -1; // default value for not send
@@ -252,11 +207,7 @@ void scheduler_1b1p_RoundRobin(
     axis_wordi tx_send_data[NUM_PORTS];
     bool continue_serving[NUM_PORTS] = {0};
     #pragma HLS ARRAY_PARTITION variable=continue_serving complete
-    #pragma HLS DEPENDENCE variable=continue_serving intra false
-    #pragma HLS DEPENDENCE variable=continue_serving inter false
     #pragma HLS ARRAY_PARTITION variable=tx_send_data complete
-    #pragma HLS DEPENDENCE variable=tx_send_data intra false
-    #pragma HLS DEPENDENCE variable=tx_send_data inter false
     for (int sp = 0; sp < NUM_PORTS; sp++) {
     #pragma HLS UNROLL
         if (asked[sp] == -1) continue;

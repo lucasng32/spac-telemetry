@@ -3,7 +3,7 @@
 #include "packet.hpp"
 #include "fstream"
 
-typedef flow_id_t sketch_key_t;
+typedef spac_flow_id_t sketch_key_t;
 typedef ap_uint<32> sketch_val_t;
 
 void sketch_top(

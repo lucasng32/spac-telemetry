@@ -214,8 +214,6 @@ void full_lookup_table(
     constexpr int KEY_SIZE = 1 << std::min(20, KEY_WIDTH); // limit to 1M entries
     static ap_uint<1 + KEY_WIDTH + utils::req_bits(NUM_PORTS)> fwd_table[KEY_SIZE];
 #pragma HLS ARRAY_PARTITION variable = fwd_table dim = 1 type = complete
-#pragma HLS dependence variable = fwd_table intra false
-#pragma HLS dependence variable = fwd_table inter false
 
     if (reset_ctrl)
     {

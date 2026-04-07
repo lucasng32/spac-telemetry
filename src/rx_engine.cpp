@@ -17,7 +17,6 @@ void rx_engine(
 {
 #pragma HLS INLINE
 #pragma HLS array_partition variable = rx_states complete dim = 1
-#pragma HLS dependence variable = rx_states inter false
 
     if (reset_ctrl)
     {
@@ -25,9 +24,9 @@ void rx_engine(
         return;
     }
 
-    key_t src_key;
-    key_t dst_key;
-    flow_id_t flow_id;
+    spac_key_t src_key;
+    spac_key_t dst_key;
+    spac_flow_id_t flow_id;
     axis_word cur_word;
     switch (rx_states[src_port])
     {
