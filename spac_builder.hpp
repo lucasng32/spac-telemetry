@@ -9,6 +9,8 @@
 #include <variant>
 #include <sstream>
 #include <limits>
+#include <cmath>
+#include <map>
 
 using builder::dyn_var;
 using builder::static_var;
@@ -36,6 +38,30 @@ namespace SPAC
         RoundRobin,
         iSLIP,
         EDRRM
+    };
+
+    enum class TelemetryType
+    {
+        CMS,
+        HLL
+    };
+
+    struct TelemetryConfig
+    {
+        TelemetryType type;
+        std::map<std::string, int> params;
+    };
+
+    enum class RequirementType
+    {
+        Frequency,
+        Cardinality
+    };
+
+    struct Requirement
+    {
+        RequirementType type;
+        double error_bound;
     };
 
     using HashPolicy = std::variant<HashModuleType, AutoType>;
@@ -89,6 +115,9 @@ namespace SPAC
         BufferPolicy buffer_policy = Auto;
         SchedulerPolicy scheduler = Auto;
         std::vector<KernelConfig> kernels;
+        std::vector<TelemetryConfig> telemetry;
+        std::vector<Requirement> requirements;
+
         int num_ports = 4;
         std::string topology_file;
         std::string trace_file;
@@ -99,6 +128,16 @@ namespace SPAC
         {
             kernels.push_back({name, src, {}});
             return kernels.back();
+        }
+
+        void add_telemetry(TelemetryType type, std::map<std::string, int> params = {})
+        {
+            telemetry.push_back({type, params});
+        }
+
+        void add_requirement(RequirementType type, double error_bound)
+        {
+            requirements.push_back({type, error_bound});
         }
     };
 
@@ -114,8 +153,35 @@ namespace SPAC
         return result;
     }
 
+    void resolve_telemetry(SwitchConfig &sw)
+    {
+        for (const auto &req : sw.requirements)
+        {
+            if (req.type == RequirementType::Frequency)
+            {
+                // Simple heuristic for CMS: width = 2/epsilon, depth = log(1/delta)
+                // For simplicity, let's fix delta=0.05, depth=4
+                int width = (int)(2.0 / req.error_bound);
+                if (width < 64)
+                    width = 64;
+                sw.add_telemetry(TelemetryType::CMS, {{"width", width}, {"depth", 4}});
+            }
+            else if (req.type == RequirementType::Cardinality)
+            {
+                // Simple heuristic for HLL: error ~ 1.04/sqrt(m)
+                // m = (1.04 / error)^2
+                int m = (int)std::pow(1.04 / req.error_bound, 2);
+                int index_bits = (int)std::ceil(std::log2(m));
+                if (index_bits < 4)
+                    index_bits = 4;
+                sw.add_telemetry(TelemetryType::HLL, {{"index_bits", index_bits}});
+            }
+        }
+    }
+
     void resolve_auto_dse(SwitchConfig &sw)
     {
+        resolve_telemetry(sw);
         std::cout << "running DSE!" << std::endl;
         bool have_auto = std::holds_alternative<AutoType>(sw.hash_policy) || std::holds_alternative<AutoType>(sw.buffer_policy) || std::holds_alternative<AutoType>(sw.scheduler);
         if (!have_auto)
@@ -272,6 +338,20 @@ namespace SPAC
         emit_key_setter("set_src_key", ctx.src_fields, key_width);
         emit_key_setter("set_dst_key", ctx.dst_fields, key_width);
 
+        // Generic getters/setters for all fields
+        for (const auto &f : ctx.all_fields)
+        {
+            out << "inline ap_uint<" << f.width << "> get_" << f.name << "(ap_uint<SPAC_DATA_WIDTH> data) {\n";
+            out << "    #pragma HLS INLINE\n";
+            out << "    return ap_uint<" << f.width << ">(data.range(" << (f.offset + f.width - 1) << ", " << f.offset << "));\n";
+            out << "}\n\n";
+
+            out << "inline void set_" << f.name << "(ap_uint<SPAC_DATA_WIDTH> &data, ap_uint<" << f.width << "> val) {\n";
+            out << "    #pragma HLS INLINE\n";
+            out << "    data.range(" << (f.offset + f.width - 1) << ", " << f.offset << ") = val.range(" << (f.width - 1) << ", 0);\n";
+            out << "}\n\n";
+        }
+
         // Flow ID getters/setters (optional)
 
         out << "inline spac_flow_id_t get_flow_id(ap_uint<SPAC_DATA_WIDTH> data) {\n";
@@ -377,6 +457,33 @@ namespace SPAC
         out << "#define MAX_QUEUE_DEPTH_LOG " << std::to_string(sw.max_queue_depth_log) << "\n";
         out << "#define SPAC_DATA_WIDTH " << std::to_string(sw.data_width) << "\n";
         out << "#define NUM_PORTS " << std::to_string(sw.num_ports) << "\n";
+
+        // 4. Telemetry
+        bool enable_cms = false;
+        bool enable_hll = false;
+        for (const auto &t : sw.telemetry)
+        {
+            if (t.type == TelemetryType::CMS)
+            {
+                enable_cms = true;
+                out << "#define SPAC_ENABLE_CMS 1\n";
+                int width = t.params.count("width") ? t.params.at("width") : 1024;
+                int depth = t.params.count("depth") ? t.params.at("depth") : 4;
+                out << "#define CMS_WIDTH " << width << "\n";
+                out << "#define CMS_DEPTH " << depth << "\n";
+            }
+            if (t.type == TelemetryType::HLL)
+            {
+                enable_hll = true;
+                out << "#define SPAC_ENABLE_HLL 1\n";
+                int index_bits = t.params.count("index_bits") ? t.params.at("index_bits") : 6;
+                out << "#define HLL_INDEX_BITS " << index_bits << "\n";
+            }
+        }
+        if (enable_cms || enable_hll)
+        {
+            out << "#define SPAC_ENABLE_TELEMETRY 1\n";
+        }
 
         std::cout << "[SPAC] Generated " << filename << " based on configuration.\n";
     }

@@ -3,6 +3,7 @@
 #include "rx_engine.hpp"
 #include "hash_engine.hpp"
 #include "scheduler.hpp"
+#include "telemetry.hpp"
 #include <pthread.h>
 #include <stdio.h>
 
@@ -19,6 +20,18 @@ void rx_wrapper(
 #pragma HLS UNROLL
         rx_engine(sp, rx[sp], data_after_rx[sp], meta_after_rx[sp], reset_ctrl);
     }
+}
+
+void telemetry_wrapper(
+    meta_strm meta_in[NUM_PORTS],
+    meta_strm meta_out[NUM_PORTS],
+    ap_uint<32> query_key,
+    ap_uint<32> &query_val,
+    bool reset,
+    ap_uint<1> reset_ctrl)
+{
+#pragma HLS INLINE
+    telemetry_module(meta_in, meta_out, query_key, query_val, reset || (bool)reset_ctrl);
 }
 
 void hash_wrapper( // hash can not parallelized
@@ -78,6 +91,9 @@ void scheduler_wrapper(
 void switch_top(
     axis_strm rx[NUM_PORTS],
     axis_strm tx[NUM_PORTS],
+    ap_uint<32> telemetry_query_key,
+    ap_uint<32> &telemetry_query_val,
+    bool telemetry_reset,
     ap_uint<1> reset_ctrl)
 {
 #pragma HLS DATAFLOW
@@ -85,42 +101,34 @@ void switch_top(
 #pragma HLS array_partition variable = tx complete dim = 1
 #pragma HLS INTERFACE axis port = rx
 #pragma HLS INTERFACE axis port = tx
+#pragma HLS INTERFACE s_axilite port = telemetry_query_key bundle = ctrl
+#pragma HLS INTERFACE s_axilite port = telemetry_query_val bundle = ctrl
+#pragma HLS INTERFACE s_axilite port = telemetry_reset bundle = ctrl
+#pragma HLS INTERFACE s_axilite port = reset_ctrl bundle = ctrl
+#pragma HLS INTERFACE s_axilite port = return bundle = ctrl
 
     axis_strmi data_after_rx[NUM_PORTS];
     meta_strm meta_after_rx[NUM_PORTS];
+    meta_strm meta_after_telemetry[NUM_PORTS];
     meta_strm meta_after_hash[NUM_PORTS];
 #pragma HLS STREAM variable = data_after_rx depth = 64
 #pragma HLS STREAM variable = meta_after_rx depth = 64
+#pragma HLS STREAM variable = meta_after_telemetry depth = 64
 #pragma HLS STREAM variable = meta_after_hash depth = 64
 #pragma HLS array_partition variable = data_after_rx complete dim = 1
 #pragma HLS array_partition variable = meta_after_rx complete dim = 1
+#pragma HLS array_partition variable = meta_after_telemetry complete dim = 1
 #pragma HLS array_partition variable = meta_after_hash complete dim = 1
-
-    // purely for RTL test:
-    // for (int i = 0; i < NUM_PORTS; i++) {
-    //     if (!rx[i].empty()) {
-    //         axis_word tmp;
-    //         rx[i].read(tmp);
-    //         tx[i].write((axis_word)tmp);
-    //     }
-    // }
 
     // receive engine, put total_len, src addr, dst addr, src port in meta info
     rx_wrapper(rx, data_after_rx, meta_after_rx, reset_ctrl);
 
-    // purely for RTL test:
-    // for (int i = 0; i < NUM_PORTS; i++) {
-    //     if (!meta_after_rx[i].empty() && !data_after_rx[i].empty()) {
-    //         axis_wordi tmp;
-    //         data_after_rx[i].read(tmp);
-    //         tx[i].write((axis_word)tmp);
-    //     }
-    // }
+    // telemetry engine
+    telemetry_wrapper(meta_after_rx, meta_after_telemetry, telemetry_query_key, telemetry_query_val, telemetry_reset, reset_ctrl);
 
     // hash engine, save (src addr, src port) mapping, query dst port based on dst, not unroll as share fwd_table
-    hash_wrapper(meta_after_rx, meta_after_hash, reset_ctrl);
+    hash_wrapper(meta_after_telemetry, meta_after_hash, reset_ctrl);
 
     // voq write, schedule and send data
-
     scheduler_wrapper(data_after_rx, meta_after_hash, tx, reset_ctrl);
 }

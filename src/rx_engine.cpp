@@ -37,7 +37,10 @@ void rx_engine(
             src_key = get_src_key(cur_word.data);
             dst_key = get_dst_key(cur_word.data);
             flow_id = get_flow_id(cur_word.data);
-            meta_out.write(metadata(src_key, dst_key, flow_id, 0, 0, 1));
+            ap_uint<16> pkt_len = get_len(cur_word.data);
+            meta_out.write(metadata(src_key, dst_key, flow_id, 0, 0, 1, pkt_len));
+            printf("rx_engine[port %d]: src=0x%lx, dst=0x%lx, flow_id=%d, pkt_len=%d\n", 
+                   (int)src_port, (unsigned long)src_key, (unsigned long)dst_key, (int)flow_id, (int)pkt_len);
             data_out.write(axis_wordi::from_axis_word(cur_word));
             if (!cur_word.last)
                 rx_states[src_port] = CONSUME;

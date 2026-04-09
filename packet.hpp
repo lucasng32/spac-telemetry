@@ -34,6 +34,46 @@ inline void set_dst_key(ap_uint<SPAC_DATA_WIDTH> &data, spac_key_t key) {
     data.range(9, 5) = key.range(4, 0);
 }
 
+inline ap_uint<5> get_src(ap_uint<SPAC_DATA_WIDTH> data) {
+    #pragma HLS INLINE
+    return ap_uint<5>(data.range(4, 0));
+}
+
+inline void set_src(ap_uint<SPAC_DATA_WIDTH> &data, ap_uint<5> val) {
+    #pragma HLS INLINE
+    data.range(4, 0) = val.range(4, 0);
+}
+
+inline ap_uint<5> get_dst(ap_uint<SPAC_DATA_WIDTH> data) {
+    #pragma HLS INLINE
+    return ap_uint<5>(data.range(9, 5));
+}
+
+inline void set_dst(ap_uint<SPAC_DATA_WIDTH> &data, ap_uint<5> val) {
+    #pragma HLS INLINE
+    data.range(9, 5) = val.range(4, 0);
+}
+
+inline ap_uint<5> get_seq(ap_uint<SPAC_DATA_WIDTH> data) {
+    #pragma HLS INLINE
+    return ap_uint<5>(data.range(14, 10));
+}
+
+inline void set_seq(ap_uint<SPAC_DATA_WIDTH> &data, ap_uint<5> val) {
+    #pragma HLS INLINE
+    data.range(14, 10) = val.range(4, 0);
+}
+
+inline ap_uint<16> get_len(ap_uint<SPAC_DATA_WIDTH> data) {
+    #pragma HLS INLINE
+    return ap_uint<16>(data.range(30, 15));
+}
+
+inline void set_len(ap_uint<SPAC_DATA_WIDTH> &data, ap_uint<16> val) {
+    #pragma HLS INLINE
+    data.range(30, 15) = val.range(15, 0);
+}
+
 inline spac_flow_id_t get_flow_id(ap_uint<SPAC_DATA_WIDTH> data) {
     #pragma HLS INLINE
     return spac_flow_id_t(data.range(14, 10));
