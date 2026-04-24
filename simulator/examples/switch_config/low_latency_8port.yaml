@@ -1,8 +1,11 @@
+# 低延迟配置 - 8端口交换机
+# 优化延迟性能，适用于延迟敏感应用
+
 num_ports: 8
 addr_length: 4
 hash_module_type: FullLookupTable
 buffer_type: NBuffersPerPort
 scheduler_type: iSLIP
-clock_frequency_mhz: 300.0
+clock_frequency_mhz: 300.0  # 更高时钟频率
 axis_data_width: 512
-global_voq_size: 128
+global_voq_size: 128        # 更小的buffer减少排队延迟

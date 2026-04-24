@@ -207,6 +207,7 @@ namespace SPAC
         int hash_idx = -1, buffer_idx = -1, sched_idx = -1;
         int ports_idx = -1, width_idx = -1, qdepth_idx = -1;
         int drops_idx = -1, latency_idx = -1, overflow_idx = -1;
+        int voq_sizes_idx = -1;
         for (size_t i = 0; i < headers.size(); i++)
         {
             if (headers[i] == "hash_module_type")
@@ -227,8 +228,10 @@ namespace SPAC
                 latency_idx = i;
             else if (headers[i] == "voq_overflow")
                 overflow_idx = i;
+            else if (headers[i] == "voq_sizes_str")
+                voq_sizes_idx = i;
         }
-        std::string best_hash, best_buffer, best_sched;
+        std::string best_hash, best_buffer, best_sched, best_voq_sizes;
         int best_width = 512, best_qdepth = 3;
         float min_latency = std::numeric_limits<float>::max();
         bool found_valid = false;
@@ -247,12 +250,50 @@ namespace SPAC
                 best_sched = cols[sched_idx];
                 best_qdepth = std::stoi(cols[qdepth_idx]);
                 best_width = std::stoi(cols[width_idx]);
+                if (voq_sizes_idx != -1)
+                    best_voq_sizes = cols[voq_sizes_idx];
                 found_valid = true;
             }
         }
         if (found_valid)
         {
             sw.data_width = best_width;
+
+            // If we have optimized VOQ sizes (Phase 2), calculate the tightest log depth
+            if (!best_voq_sizes.empty() && best_voq_sizes.front() == '"')
+            {
+                // Remove quotes if present
+                best_voq_sizes = best_voq_sizes.substr(1, best_voq_sizes.size() - 2);
+            }
+
+            if (!best_voq_sizes.empty())
+            {
+                std::stringstream ss(best_voq_sizes);
+                std::string s;
+                int max_bytes = 0;
+                while (std::getline(ss, s, ','))
+                {
+                    if (!s.empty())
+                        max_bytes = std::max(max_bytes, std::stoi(s));
+                }
+
+                if (max_bytes > 0)
+                {
+                    int word_bytes = best_width / 8;
+                    int max_words = (max_bytes + word_bytes - 1) / word_bytes;
+                    // Find next power of 2 log
+                    int log_depth = 0;
+                    while ((1 << log_depth) < max_words)
+                        log_depth++;
+                    // Hardware minimum depth is usually 4 or 5 for HLS pipelines
+                    if (log_depth < 4)
+                        log_depth = 4;
+                    best_qdepth = log_depth;
+                    std::cout << "[SPAC-DSE] Calculated optimized MAX_QUEUE_DEPTH_LOG: " << log_depth
+                              << " (Max VOQ: " << max_bytes << " bytes, " << max_words << " words)\n";
+                }
+            }
+
             sw.max_queue_depth_log = best_qdepth;
 
             if (std::holds_alternative<AutoType>(sw.hash_policy))

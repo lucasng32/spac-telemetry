@@ -1,0 +1,254 @@
+{
+  "switches": {
+    "switch_0": {
+      "switch_id": "switch_0",
+      "current_cycle": 106,
+      "current_time_ns": 530.0,
+      "packets_received": 16,
+      "packets_transmitted": 16,
+      "packets_dropped": 0,
+      "drop_rate": 0.0,
+      "average_latency_ns": 0.0,
+      "throughput_gbps": 15.456603773584906,
+      "port_statistics": {
+        "port_0": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 0.0
+        },
+        "port_1": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 0.0
+        },
+        "port_2": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 0.0
+        },
+        "port_3": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 0.0
+        },
+        "port_4": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 0.0
+        },
+        "port_5": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 0.0
+        },
+        "port_6": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 0.0
+        },
+        "port_7": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 0.0
+        }
+      },
+      "peak_buffer_occupancy": 0,
+      "scheduling_efficiency": 0.1509433962264151,
+      "architecture_metrics": {
+        "num_ports": 8,
+        "hash_type": "FullLookupTable",
+        "buffer_type": "NBuffersPerPort",
+        "scheduler_type": "iSLIP"
+      },
+      "rx_engine": {
+        "port_0": {
+          "port_id": 0,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 8
+        },
+        "port_1": {
+          "port_id": 1,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 14
+        },
+        "port_2": {
+          "port_id": 2,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 12
+        },
+        "port_3": {
+          "port_id": 3,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 8
+        },
+        "port_4": {
+          "port_id": 4,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 14
+        },
+        "port_5": {
+          "port_id": 5,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 12
+        },
+        "port_6": {
+          "port_id": 6,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 8
+        },
+        "port_7": {
+          "port_id": 7,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 14
+        },
+        "total_packets": 16,
+        "total_bytes": 1024
+      },
+      "hash_engine": {
+        "hash_type": "FullLookupTable",
+        "table_size": 8,
+        "latency": 5,
+        "ii": 1
+      },
+      "buffer": {
+        "buffer_type": "NBuffersPerPort",
+        "total_enqueued": 16,
+        "total_dequeued": 16,
+        "total_dropped": 0,
+        "drop_rate": 0.0,
+        "current_occupancy": 0,
+        "peak_occupancy": 1,
+        "overall_utilization": 0.0,
+        "average_queue_length": 0.0,
+        "max_queue_length": 0,
+        "empty_queues": 64,
+        "total_queues": 64,
+        "per_port": {
+          "port_0": {
+            "limit": 64,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_1": {
+            "limit": 64,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_2": {
+            "limit": 64,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_3": {
+            "limit": 64,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_4": {
+            "limit": 128,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_5": {
+            "limit": 128,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_6": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_7": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          }
+        },
+        "enqueue_success_rate": 1.0
+      },
+      "scheduler": {
+        "scheduler_type": "iSLIP",
+        "total_scheduled": 16,
+        "total_conflicts": 0,
+        "conflict_rate": 0.0,
+        "latency_cycles": 8,
+        "current_backoffs": 0
+      }
+    }
+  },
+  "hosts": {
+    "0": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 6.0
+    },
+    "1": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 6.0
+    },
+    "2": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 6.0
+    },
+    "3": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 6.0
+    },
+    "4": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 6.0
+    },
+    "5": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 6.0
+    },
+    "6": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 6.0
+    },
+    "7": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 6.0
+    }
+  },
+  "network": {
+    "completed_packets": 16,
+    "avg_packet_latency_ns": 6.0,
+    "network_throughput_gbps": 5.389473684210526,
+    "total_hops": 0,
+    "avg_hops": 0.0,
+    "last_packet_completion_time_ns": 1506.0
+  },
+  "topology": {
+    "num_switches": 1,
+    "num_hosts": 8,
+    "num_links": 8
+  },
+  "simulation_time_seconds": 0.004023313522338867,
+  "cycles_simulated": 138,
+  "final_time_ns": 1520.0
+}

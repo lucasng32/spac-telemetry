@@ -1,15 +1,38 @@
+"""
+Network Simulation Framework
+
+This module provides cycle-accurate network simulation functionality:
+- Single and multi-switch topology support
+- Event-driven simulation engine
+- Packet tracing and statistics collection
+
+Simulation flow:
+1. Load topology configuration
+2. Schedule packet injection events
+3. Run event loop
+4. Collect statistical results
+"""
+
 import logging
 from typing import List, Dict, Optional, Any, Callable, Tuple
 from collections import defaultdict, deque
 import time as time_module
 import heapq
-from .config import SwitchConfig
-from .switch_core import SwitchCore
-from .trace_parser import TraceParser, TopologyParser
-from .packet import Packet, TraceEntry, NetworkTopology
+
+from config import SwitchConfig
+from switch_core import SwitchCore
+from trace_parser import TraceParser, TopologyParser
+from packet import Packet, TraceEntry, NetworkTopology
+
 logger = logging.getLogger(__name__)
+
+
 class SimulationEvent:
+    """
+    Simulation Event
     
+    Events are sorted by time, with events at the same time sorted by priority (higher priority processed first)
+    """
     
     def __init__(self, time_ns: float, event_type: str, 
                  data: Any = None, priority: int = 0):
@@ -25,37 +48,55 @@ class SimulationEvent:
     
     def __repr__(self):
         return f"Event({self.time_ns}ns, {self.event_type})"
+
+
 class NetworkSimulator:
+    """
+    Network Simulator
     
+    Supports cycle-accurate simulation for single and multi-switch topologies
+    """
     
     def __init__(self, config: Optional[SwitchConfig] = None):
+        """
+        Initialize the simulator
         
+        Args:
+            config: Switch configuration (optional)
+        """
         self.config = config or SwitchConfig()
         self.cycle_time_ns = 1e9 / (self.config.clock_frequency_mhz * 1e6)
         
+        # Switches
         self.switches: Dict[str, SwitchCore] = {}
         
+        # Event queue
         self.event_queue: List[SimulationEvent] = []
         self.current_time_ns = 0.0
         
+        # Topology information
         self.topology: Dict[str, Dict[str, Any]] = {}
         self.connections: List[NetworkTopology] = []
         self.hosts: Dict[str, Dict[str, Any]] = {}
         self.link_delays_ns: Dict[Tuple[str, int, str, int], float] = {}
         
+        # Routing table
         self.routing_table: Dict[str, Dict[int, List[Tuple[str, int, str, int]]]] = {}
         
+        # Packet tracing
         self.active_packets: Dict[int, Dict[str, Any]] = {}
         self.host_stats: Dict[str, Dict[str, Any]] = {}
         
+        # Statistics
         self.total_events_processed = 0
         self.simulation_start_time = 0.0
         self.simulation_end_time = 0.0
         
+        # Callbacks
         self.event_callbacks: Dict[str, List[Callable]] = defaultdict(list)
     
     def add_switch(self, switch_id: str, config: Optional[SwitchConfig] = None) -> SwitchCore:
-        
+        """Add a switch to the simulator"""
         cfg = config or self.config
         routing_info = self.routing_table.get(switch_id, {})
         switch = SwitchCore(cfg, switch_id, routing_info)
@@ -64,16 +105,23 @@ class NetworkSimulator:
         return switch
     
     def load_topology(self, topology_file: str):
+        """
+        Load network topology
         
+        Args:
+            topology_file: Path to topology CSV file
+        """
         parser = TopologyParser(topology_file)
         self.connections = parser.parse_all()
         
+        # Initialize nodes
         for conn in self.connections:
             for node in [conn.node_a, conn.node_b]:
                 if node in self.topology:
                     continue
                     
                 if node.startswith('s'):
+                    # Switch node
                     switch_id = f"switch_{node[1:]}"
                     self.topology[node] = {
                         'type': 'switch',
@@ -83,6 +131,7 @@ class NetworkSimulator:
                     if switch_id not in self.switches:
                         self.add_switch(switch_id)
                 else:
+                    # Host node
                     self.topology[node] = {
                         'type': 'host',
                         'id': node,
@@ -97,19 +146,21 @@ class NetworkSimulator:
                         'total_hops': 0
                     }
         
+        # Setup connections
         for conn in self.connections:
             if conn.is_switch_to_switch:
                 self._setup_switch_link(conn)
             else:
                 self._setup_host_link(conn)
         
+        # Build routing table and update switches
         self._build_routing_table()
         self._update_switch_routing()
         
         logger.info(f"Loaded topology: {len(self.switches)} switches, {len(self.hosts)} hosts")
     
     def _setup_switch_link(self, conn: NetworkTopology):
-        
+        """Setup inter-switch link"""
         src_switch = f"switch_{conn.node_a[1:]}"
         dst_switch = f"switch_{conn.node_b[1:]}"
         
@@ -120,12 +171,13 @@ class NetworkSimulator:
             'type': 'switch', 'switch_id': src_switch
         }
         
+        # Bidirectional link delay
         delay_ns = 10.0
         self.link_delays_ns[(src_switch, conn.port_a, dst_switch, conn.port_b)] = delay_ns
         self.link_delays_ns[(dst_switch, conn.port_b, src_switch, conn.port_a)] = delay_ns
     
     def _setup_host_link(self, conn: NetworkTopology):
-        
+        """Setup host-switch link"""
         if conn.node_a.startswith('s'):
             switch_node, host_node = conn.node_a, conn.node_b
             switch_port, host_port = conn.port_a, conn.port_b
@@ -142,18 +194,19 @@ class NetworkSimulator:
             'type': 'host', 'host_id': host_node
         }
         
+        # Host-switch link delay
         delay_ns = 1.0
         self.link_delays_ns[(switch_id, switch_port, host_node, 0)] = delay_ns
         self.link_delays_ns[(host_node, 0, switch_id, switch_port)] = delay_ns
     
     def _build_routing_table(self):
-        
+        """Build routing table using BFS"""
         for switch_id in self.switches:
             self.routing_table[switch_id] = {}
             self._build_routing_for_switch(switch_id)
     
     def _build_routing_for_switch(self, switch_id: str):
-        
+        """Build routing table for a single switch"""
         switch_topo = f"s{switch_id.split('_')[1]}"
         
         visited = {switch_topo}
@@ -163,6 +216,7 @@ class NetworkSimulator:
         while queue:
             node, _, _ = queue.popleft()
             
+            # If it is a host, record the path
             if node in self.hosts:
                 path = self._reconstruct_path(node, switch_topo, parent_map)
                 try:
@@ -172,6 +226,7 @@ class NetworkSimulator:
                     pass
                 continue
             
+            # Explore neighbors
             for conn in self.connections:
                 neighbor, n_port, c_port = None, None, None
                 
@@ -186,7 +241,7 @@ class NetworkSimulator:
                     queue.append((neighbor, c_port, n_port))
     
     def _reconstruct_path(self, dst: str, src: str, parent_map: dict) -> List[Tuple]:
-        
+        """Reconstruct path from source to destination"""
         path = []
         node = dst
         
@@ -203,14 +258,19 @@ class NetworkSimulator:
         return path if node == src else []
     
     def _update_switch_routing(self):
-        
+        """Update routing table for all switches"""
         for switch_id, switch in self.switches.items():
             routing_info = self.routing_table.get(switch_id, {})
             switch.hash_engine.routing_table = routing_info
             switch.hash_engine.impl.routing_table = routing_info
     
     def schedule_packet_injection(self, trace_file: str):
+        """
+        Schedule packet injection from trace file
         
+        Args:
+            trace_file: Path to trace CSV file
+        """
         parser = TraceParser(trace_file)
         entries = parser.parse_all()
         
@@ -241,7 +301,16 @@ class NetworkSimulator:
     
     def run_simulation(self, max_time_ns: Optional[float] = None,
                        max_cycles: Optional[int] = None) -> dict:
+        """
+        Run simulation
         
+        Args:
+            max_time_ns: Maximum simulation time (ns)
+            max_cycles: Maximum number of cycles
+            
+        Returns:
+            Simulation statistics results
+        """
         self.simulation_start_time = time_module.time()
         
         logger.info("Starting simulation...")
@@ -258,6 +327,7 @@ class NetworkSimulator:
             event = heapq.heappop(self.event_queue)
             self.current_time_ns = event.time_ns
             
+            # Process events
             if event.event_type in ("packet_inject", "host_inject", "switch_inject"):
                 self._process_injection(event)
             elif event.event_type == "packet_transmission":
@@ -265,9 +335,11 @@ class NetworkSimulator:
             elif event.event_type == "switch_cycle":
                 self._process_switch_cycle(event)
             
+            # Trigger callbacks
             for callback in self.event_callbacks.get(event.event_type, []):
                 callback(event)
             
+            # Schedule pending switch cycles
             self._schedule_pending_cycles()
             
             cycle_count += 1
@@ -288,7 +360,7 @@ class NetworkSimulator:
         return stats
     
     def _process_injection(self, event: SimulationEvent):
-        
+        """Process packet injection event"""
         data = event.data
         entry = data['trace_entry']
         switch_id = data['target_switch']
@@ -304,6 +376,7 @@ class NetworkSimulator:
         
         switch.receive_packet(port, packet)
         
+        # Update statistics
         src_host = data.get('inject_from_host')
         if src_host and src_host in self.host_stats:
             self.host_stats[src_host]['packets_sent'] += 1
@@ -317,17 +390,18 @@ class NetworkSimulator:
         }
     
     def _process_transmission(self, event: SimulationEvent):
-        
+        """Process packet transmission event"""
         data = event.data
         packet = data['packet']
         to_switch = data['to_switch']
         to_port = data['to_port']
         
+        # Check if packet has reached destination host
         if to_switch in self.hosts:
             self._deliver_to_host(packet, to_switch)
     
     def _deliver_to_host(self, packet: Packet, host_id: str):
-        
+        """Deliver packet to host"""
         if packet.trace_id in self.active_packets:
             info = self.active_packets[packet.trace_id]
             info['completion_time'] = self.current_time_ns
@@ -340,17 +414,19 @@ class NetworkSimulator:
                 stats['total_hops'] += info.get('hops', 0)
     
     def _process_switch_cycle(self, event: SimulationEvent):
-        
+        """Process switch cycle event"""
         switch_id = event.data['switch_id']
         switch = self.switches[switch_id]
         
+        # Pass global time to maintain synchronization
         _, transmitted = switch.process_cycle(global_time_ns=event.time_ns)
         
         for out_port, packet, _ in transmitted:
             self._route_packet(switch_id, out_port, packet)
     
     def _route_packet(self, from_switch: str, from_port: int, packet: Packet):
-        
+        """Route packet to next hop"""
+        # Find switch node
         switch_node = None
         for node_id, node_info in self.topology.items():
             if node_info['type'] == 'switch' and node_info['id'] == from_switch:
@@ -368,6 +444,7 @@ class NetworkSimulator:
         
         if port_info['type'] == 'host':
             host_id = port_info['host_id']
+            # Check if it is the destination host
             try:
                 if int(host_id.lstrip('h')) == int(str(dst_addr).lstrip('h')):
                     self._schedule_delivery(from_switch, from_port, packet, host_id)
@@ -382,7 +459,7 @@ class NetworkSimulator:
     
     def _schedule_delivery(self, from_switch: str, from_port: int, 
                           packet: Packet, host_id: str):
-        
+        """Schedule packet delivery to host"""
         delay = self.link_delays_ns.get((from_switch, from_port, host_id, 0), 1.0)
         
         event = SimulationEvent(
@@ -401,7 +478,7 @@ class NetworkSimulator:
     
     def _schedule_transmission(self, from_switch: str, from_port: int,
                                packet: Packet, next_switch: str, next_port: int):
-        
+        """Schedule packet transmission to next switch"""
         delay = self.link_delays_ns.get((from_switch, from_port, next_switch, next_port), 10.0)
         
         event = SimulationEvent(
@@ -418,7 +495,7 @@ class NetworkSimulator:
         heapq.heappush(self.event_queue, event)
     
     def _schedule_pending_cycles(self):
-        
+        """Schedule switch cycles with pending work"""
         for switch_id, switch in self.switches.items():
             if switch.has_pending_work():
                 event = SimulationEvent(
@@ -429,7 +506,7 @@ class NetworkSimulator:
                 heapq.heappush(self.event_queue, event)
     
     def _collect_statistics(self) -> dict:
-        
+        """Collect simulation statistics"""
         stats = {
             'switches': {},
             'hosts': {},
@@ -448,12 +525,14 @@ class NetworkSimulator:
             }
         }
         
+        # Switch statistics
         total_bytes = 0
         for switch_id, switch in self.switches.items():
             switch_stats = switch.get_statistics()
             stats['switches'][switch_id] = switch_stats
             total_bytes += switch_stats.get('packets_transmitted', 0) * 64
         
+        # Host statistics
         for host_id in self.hosts:
             host_stat = self.host_stats.get(host_id, {})
             rx = host_stat.get('packets_received', 0)
@@ -463,6 +542,7 @@ class NetworkSimulator:
                 'avg_latency_ns': host_stat.get('total_latency_ns', 0) / max(1, rx)
             }
         
+        # Network-level statistics
         completed = 0
         total_latency = 0.0
         total_hops = 0
@@ -481,13 +561,14 @@ class NetworkSimulator:
         stats['network']['avg_hops'] = total_hops / max(1, completed)
         stats['network']['last_packet_completion_time_ns'] = last_completion_time
         
+        # Calculate network throughput
         sim_time_s = max(1e-9, self.current_time_ns * 1e-9)
         stats['network']['network_throughput_gbps'] = (total_bytes * 8) / sim_time_s / 1e9
         
         return stats
     
     def reset(self):
-        
+        """Reset the simulator"""
         self.event_queue.clear()
         self.current_time_ns = 0.0
         self.active_packets.clear()
@@ -502,3 +583,5 @@ class NetworkSimulator:
                 'total_latency_ns': 0.0,
                 'total_hops': 0
             }
+        
+        logger.info("Simulator reset")

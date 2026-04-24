@@ -1,0 +1,578 @@
+{
+  "switches": {
+    "switch_0": {
+      "switch_id": "switch_0",
+      "current_cycle": 117,
+      "current_time_ns": 585.0,
+      "packets_received": 16,
+      "packets_transmitted": 16,
+      "packets_dropped": 0,
+      "drop_rate": 0.0,
+      "average_latency_ns": 5.0,
+      "throughput_gbps": 14.003418803418803,
+      "port_statistics": {
+        "port_0": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 5.0,
+          "currently_transmitting": false
+        },
+        "port_1": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 5.0,
+          "currently_transmitting": false
+        },
+        "port_2": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 5.0,
+          "currently_transmitting": false
+        },
+        "port_3": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 5.0,
+          "currently_transmitting": false
+        },
+        "port_4": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 5.0,
+          "currently_transmitting": false
+        },
+        "port_5": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 5.0,
+          "currently_transmitting": false
+        },
+        "port_6": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 5.0,
+          "currently_transmitting": false
+        },
+        "port_7": {
+          "rx": 2,
+          "tx": 2,
+          "dropped": 0,
+          "avg_latency_ns": 5.0,
+          "currently_transmitting": false
+        }
+      },
+      "bus_bandwidth_stats": {
+        "bus_width_bits": 512,
+        "theoretical_bandwidth_gbps": 102.4,
+        "actual_throughput_gbps": 1.4003418803418803e-08,
+        "bandwidth_utilization": 1.3675213675213673e-10,
+        "total_bits_transferred": 8192
+      },
+      "cycle_activity_stats": {
+        "total_cycles": 117,
+        "total_active_cycles": 106,
+        "data_transfer_cycles": 32,
+        "decision_wait_cycles": 0,
+        "idle_cycles": 11,
+        "active_ratio": 0.905982905982906,
+        "transfer_ratio": 0.27350427350427353,
+        "wait_ratio": 0.0
+      },
+      "line_rate_stats": {
+        "achieved_cycles": 0,
+        "missed_cycles": 16,
+        "achievement_ratio": 0.0
+      },
+      "module_activity": {
+        "rx_engine": {
+          "aggregate": {
+            "total_cycles": 936,
+            "idle_cycles": 830,
+            "receiving_cycles": 74,
+            "processing_cycles": 16,
+            "transmitting_cycles": 16,
+            "waiting_ii_cycles": 0,
+            "waiting_output_cycles": 0,
+            "active_cycles": 106,
+            "busy_cycles": 106,
+            "utilization": 0.11324786324786325,
+            "efficiency": 1.0
+          },
+          "per_port": [
+            {
+              "total_cycles": 117,
+              "idle_cycles": 107,
+              "receiving_cycles": 6,
+              "processing_cycles": 2,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 10,
+              "busy_cycles": 10,
+              "utilization": 0.08547008547008547,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 101,
+              "receiving_cycles": 12,
+              "processing_cycles": 2,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 16,
+              "busy_cycles": 16,
+              "utilization": 0.13675213675213677,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 103,
+              "receiving_cycles": 10,
+              "processing_cycles": 2,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 14,
+              "busy_cycles": 14,
+              "utilization": 0.11965811965811966,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 107,
+              "receiving_cycles": 6,
+              "processing_cycles": 2,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 10,
+              "busy_cycles": 10,
+              "utilization": 0.08547008547008547,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 101,
+              "receiving_cycles": 12,
+              "processing_cycles": 2,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 16,
+              "busy_cycles": 16,
+              "utilization": 0.13675213675213677,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 103,
+              "receiving_cycles": 10,
+              "processing_cycles": 2,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 14,
+              "busy_cycles": 14,
+              "utilization": 0.11965811965811966,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 107,
+              "receiving_cycles": 6,
+              "processing_cycles": 2,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 10,
+              "busy_cycles": 10,
+              "utilization": 0.08547008547008547,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 101,
+              "receiving_cycles": 12,
+              "processing_cycles": 2,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 16,
+              "busy_cycles": 16,
+              "utilization": 0.13675213675213677,
+              "efficiency": 1.0
+            }
+          ],
+          "ii": 1,
+          "latency": 2
+        },
+        "hash_engine": {
+          "total_cycles": 117,
+          "idle_cycles": 85,
+          "receiving_cycles": 0,
+          "processing_cycles": 16,
+          "transmitting_cycles": 16,
+          "waiting_ii_cycles": 0,
+          "waiting_output_cycles": 0,
+          "active_cycles": 32,
+          "busy_cycles": 32,
+          "utilization": 0.27350427350427353,
+          "efficiency": 1.0,
+          "ii": 1,
+          "latency": 5
+        },
+        "buffer": {
+          "total_cycles": 117,
+          "idle_cycles": 101,
+          "receiving_cycles": 16,
+          "processing_cycles": 0,
+          "transmitting_cycles": 0,
+          "waiting_ii_cycles": 0,
+          "waiting_output_cycles": 0,
+          "active_cycles": 16,
+          "busy_cycles": 16,
+          "utilization": 0.13675213675213677,
+          "efficiency": 1.0,
+          "ii": 1,
+          "latency": 1
+        },
+        "scheduler": {
+          "total_cycles": 117,
+          "idle_cycles": 85,
+          "receiving_cycles": 0,
+          "processing_cycles": 16,
+          "transmitting_cycles": 16,
+          "waiting_ii_cycles": 0,
+          "waiting_output_cycles": 0,
+          "active_cycles": 32,
+          "busy_cycles": 32,
+          "utilization": 0.27350427350427353,
+          "efficiency": 1.0,
+          "ii": 4,
+          "latency": 8
+        },
+        "output": {
+          "aggregate": {
+            "total_cycles": 936,
+            "idle_cycles": 920,
+            "receiving_cycles": 0,
+            "processing_cycles": 0,
+            "transmitting_cycles": 16,
+            "waiting_ii_cycles": 0,
+            "waiting_output_cycles": 0,
+            "active_cycles": 16,
+            "busy_cycles": 16,
+            "utilization": 0.017094017094017096,
+            "efficiency": 1.0
+          },
+          "per_port": [
+            {
+              "total_cycles": 117,
+              "idle_cycles": 115,
+              "receiving_cycles": 0,
+              "processing_cycles": 0,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 2,
+              "busy_cycles": 2,
+              "utilization": 0.017094017094017096,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 115,
+              "receiving_cycles": 0,
+              "processing_cycles": 0,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 2,
+              "busy_cycles": 2,
+              "utilization": 0.017094017094017096,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 115,
+              "receiving_cycles": 0,
+              "processing_cycles": 0,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 2,
+              "busy_cycles": 2,
+              "utilization": 0.017094017094017096,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 115,
+              "receiving_cycles": 0,
+              "processing_cycles": 0,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 2,
+              "busy_cycles": 2,
+              "utilization": 0.017094017094017096,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 115,
+              "receiving_cycles": 0,
+              "processing_cycles": 0,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 2,
+              "busy_cycles": 2,
+              "utilization": 0.017094017094017096,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 115,
+              "receiving_cycles": 0,
+              "processing_cycles": 0,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 2,
+              "busy_cycles": 2,
+              "utilization": 0.017094017094017096,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 115,
+              "receiving_cycles": 0,
+              "processing_cycles": 0,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 2,
+              "busy_cycles": 2,
+              "utilization": 0.017094017094017096,
+              "efficiency": 1.0
+            },
+            {
+              "total_cycles": 117,
+              "idle_cycles": 115,
+              "receiving_cycles": 0,
+              "processing_cycles": 0,
+              "transmitting_cycles": 2,
+              "waiting_ii_cycles": 0,
+              "waiting_output_cycles": 0,
+              "active_cycles": 2,
+              "busy_cycles": 2,
+              "utilization": 0.017094017094017096,
+              "efficiency": 1.0
+            }
+          ]
+        }
+      },
+      "peak_buffer_occupancy": 0,
+      "scheduling_efficiency": 0.13675213675213677,
+      "architecture_metrics": {
+        "num_ports": 8,
+        "hash_type": "FullLookupTable",
+        "buffer_type": "NBuffersPerPort",
+        "scheduler_type": "iSLIP"
+      },
+      "rx_engine": {
+        "port_0": {
+          "port_id": 0,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 8
+        },
+        "port_1": {
+          "port_id": 1,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 14
+        },
+        "port_2": {
+          "port_id": 2,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 12
+        },
+        "port_3": {
+          "port_id": 3,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 8
+        },
+        "port_4": {
+          "port_id": 4,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 14
+        },
+        "port_5": {
+          "port_id": 5,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 12
+        },
+        "port_6": {
+          "port_id": 6,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 8
+        },
+        "port_7": {
+          "port_id": 7,
+          "packets_processed": 2,
+          "bytes_processed": 128,
+          "cycles_active": 14
+        },
+        "total_packets": 16,
+        "total_bytes": 1024
+      },
+      "hash_engine": {
+        "hash_type": "FullLookupTable",
+        "table_size": 8,
+        "latency": 5,
+        "ii": 1
+      },
+      "buffer": {
+        "buffer_type": "NBuffersPerPort",
+        "total_enqueued": 16,
+        "total_dequeued": 16,
+        "total_dropped": 0,
+        "drop_rate": 0.0,
+        "current_occupancy": 0,
+        "peak_occupancy": 1,
+        "overall_utilization": 0.0,
+        "average_queue_length": 0.0,
+        "max_queue_length": 0,
+        "empty_queues": 64,
+        "total_queues": 64,
+        "per_port": {
+          "port_0": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_1": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_2": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_3": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_4": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_5": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_6": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          },
+          "port_7": {
+            "limit": 256,
+            "occupancy": 0,
+            "utilization": 0.0
+          }
+        },
+        "enqueue_success_rate": 1.0
+      },
+      "scheduler": {
+        "scheduler_type": "iSLIP",
+        "total_scheduled": 16,
+        "total_conflicts": 0,
+        "conflict_rate": 0.0,
+        "latency_cycles": 8,
+        "ii_cycles": 4,
+        "current_backoffs": 0,
+        "cycles_with_scheduling": 16,
+        "scheduling_rate": 0.13675213675213677
+      }
+    }
+  },
+  "hosts": {
+    "0": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 21.0
+    },
+    "1": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 21.0
+    },
+    "2": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 21.0
+    },
+    "3": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 21.0
+    },
+    "4": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 21.0
+    },
+    "5": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 21.0
+    },
+    "6": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 21.0
+    },
+    "7": {
+      "packets_sent": 2,
+      "packets_received": 2,
+      "avg_latency_ns": 21.0
+    }
+  },
+  "network": {
+    "completed_packets": 16,
+    "avg_packet_latency_ns": 21.0,
+    "network_throughput_gbps": 5.354248366013071,
+    "total_hops": 0,
+    "avg_hops": 0.0,
+    "last_packet_completion_time_ns": 1521.0
+  },
+  "topology": {
+    "num_switches": 1,
+    "num_hosts": 8,
+    "num_links": 8
+  },
+  "simulation_time_seconds": 0.0043027400970458984,
+  "cycles_simulated": 149,
+  "final_time_ns": 1530.0
+}

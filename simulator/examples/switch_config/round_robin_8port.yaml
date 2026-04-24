@@ -1,3 +1,6 @@
+# RoundRobin调度器配置 - 8端口交换机
+# 适用于公平性要求较高的场景
+
 num_ports: 8
 addr_length: 4
 hash_module_type: FullLookupTable

@@ -1,3 +1,6 @@
+# iSLIP调度器配置 - 8端口交换机，每端口不同的buffer深度
+# 适用于测试不对称buffer配置的场景
+
 num_ports: 8
 addr_length: 4
 hash_module_type: FullLookupTable
@@ -5,13 +8,20 @@ buffer_type: NBuffersPerPort
 scheduler_type: iSLIP
 clock_frequency_mhz: 200.0
 axis_data_width: 512
+
+# 不使用全局buffer大小，而使用每端口的配置
 global_voq_size: 0
+
+# 每端口的VOQ大小配置（模拟不同端口的流量需求）
+# 端口0-3：低buffer（适合低流量端口）
+# 端口4-5：中等buffer
+# 端口6-7：高buffer（适合高流量端口）
 voq_sizes:
-  0: 64
+  0: 64    # 低buffer端口
   1: 64
   2: 64
   3: 64
-  4: 128
+  4: 128   # 中等buffer端口
   5: 128
-  6: 256
+  6: 256   # 高buffer端口
   7: 256
