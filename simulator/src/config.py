@@ -51,6 +51,7 @@ class SchedulerType(Enum):
     """Packet scheduler type enumeration."""
     RoundRobin = "RoundRobin"
     iSLIP = "iSLIP"
+    EDRRM = "EDRRM"
 
 
 @dataclass
@@ -362,9 +363,12 @@ class LatencyEstimator:
         
         From estimation.txt:
         - iSLIP: II = 4 cycles (parallel processing of 4 iterations)
+        - EDRRM: II = 1 cycle (simplified matching)
         - RoundRobin: II = 1 cycle (simple sequential)
         """
-        return 4 if scheduler_type == SchedulerType.iSLIP else 1
+        if scheduler_type == SchedulerType.iSLIP:
+            return 4
+        return 1
 
 
 class BusBandwidthModel:

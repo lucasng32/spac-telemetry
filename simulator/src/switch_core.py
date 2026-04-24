@@ -436,6 +436,9 @@ class SwitchCore:
         any_active = any_active or output_active
         transmitted_packets.extend(tx_packets)
         
+        # Sample buffer occupancy for histogram
+        self.voq_buffer.sample_occupancy()
+        
 
         stats['buffer_occupancy'] = self.voq_buffer.get_total_occupancy()
         self.peak_buffer_occupancy = max(self.peak_buffer_occupancy, stats['buffer_occupancy'])
@@ -1130,7 +1133,10 @@ class SwitchCore:
 
             'rx_engine': self.rx_engine.get_statistics(),
             'hash_engine': self.hash_engine.get_statistics(),
-            'buffer': self.voq_buffer.get_statistics(),
+            'buffer': {
+                **self.voq_buffer.get_statistics(),
+                'occupancy_hist': self.voq_buffer.occupancy_hist
+            },
             'scheduler': self.scheduler.get_statistics()
         }
     

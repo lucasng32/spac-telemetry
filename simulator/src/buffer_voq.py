@@ -139,7 +139,16 @@ class OneBufferPerPortBuffer:
         self.current_occupancy = 0
         self.peak_occupancy = 0
         self.peak_memory_used = 0
+        
+        # Occupancy histogram (sampled every cycle)
+        # depth -> count of cycles
+        self.occupancy_hist: Dict[int, int] = {}
     
+    def sample_occupancy(self):
+        """Sample current occupancy for histogram."""
+        occ = sum(self.port_used_bytes)
+        self.occupancy_hist[occ] = self.occupancy_hist.get(occ, 0) + 1
+
     def reset(self):
         """Reset buffer state."""
         for input_port in range(self.num_ports):
@@ -156,6 +165,7 @@ class OneBufferPerPortBuffer:
         self.current_occupancy = 0
         self.peak_occupancy = 0
         self.peak_memory_used = 0
+        self.occupancy_hist.clear()
     
     def enqueue_packet(self, input_port: int, metadata: Metadata,
                        data_words: List[AxisWord], current_time: float = 0.0,
@@ -412,7 +422,16 @@ class NBuffersPerPortBuffer:
         self.total_dropped_overflow = 0
         self.current_occupancy = 0
         self.peak_occupancy = 0
+        
+        # Occupancy histogram (sampled every cycle)
+        # depth -> count of cycles
+        self.occupancy_hist: Dict[int, int] = {}
     
+    def sample_occupancy(self):
+        """Sample current occupancy for histogram."""
+        occ = sum(sum(row) for row in self.voq_used_bytes)
+        self.occupancy_hist[occ] = self.occupancy_hist.get(occ, 0) + 1
+
     def reset(self):
         """Reset buffer state."""
         for src in range(self.num_ports):
@@ -427,6 +446,7 @@ class NBuffersPerPortBuffer:
         self.total_dropped_overflow = 0
         self.current_occupancy = 0
         self.peak_occupancy = 0
+        self.occupancy_hist.clear()
     
     def enqueue_packet(self, input_port: int, metadata: Metadata,
                        data_words: List[AxisWord], current_time: float = 0.0,

@@ -352,6 +352,68 @@ class iSLIPScheduler(BaseScheduler):
             self.input_grants[match.input_port] = match.output_port
 
 
+class EDRRMScheduler(BaseScheduler):
+    """
+    EDRRM (Exhaustive Dual Round Robin Matching) scheduler.
+    
+    Simplifies matching to a two-phase Request and Grant process combined with 
+    an exhaustive service strategy, reducing arbitration overhead while maintaining 
+    high efficiency for bursty traffic.
+    """
+    
+    def __init__(self, config: SwitchConfig, voq_buffer: VOQBuffer):
+        super().__init__(config, voq_buffer)
+        
+        # Pointers for round-robin arbitration
+        self.grant_pointers: List[int] = [0] * self.num_ports
+        self.accept_pointers: List[int] = [0] * self.num_ports
+    
+    def reset(self):
+        super().reset()
+        self.grant_pointers = [0] * self.num_ports
+        self.accept_pointers = [0] * self.num_ports
+    
+    def schedule_cycle(self) -> List[SchedulerMatch]:
+        """Perform EDRRM scheduling cycle."""
+        matches = []
+        
+        # Phase 1: Request & Grant
+        grants: List[Optional[int]] = [None] * self.num_ports
+        
+        for out_port in range(self.num_ports):
+            if self.output_busy[out_port]:
+                continue
+                
+            # Scan inputs starting from grant pointer
+            start = self.grant_pointers[out_port]
+            for offset in range(self.num_ports):
+                in_port = (start + offset) % self.num_ports
+                if self.voq_buffer.get_queue_length(in_port, out_port) > 0:
+                    grants[out_port] = in_port
+                    break
+        
+        # Phase 2: Accept
+        for in_port in range(self.num_ports):
+            # Scan outputs starting from accept pointer
+            start = self.accept_pointers[in_port]
+            for offset in range(self.num_ports):
+                out_port = (start + offset) % self.num_ports
+                if grants[out_port] == in_port:
+                    matches.append(SchedulerMatch(in_port, out_port))
+                    
+                    # Update pointers (exhaustive service: only update if queue becomes empty)
+                    # We check if length is 1 because one packet will be dequeued if matched
+                    if self.voq_buffer.get_queue_length(in_port, out_port) <= 1:
+                        self.grant_pointers[out_port] = (in_port + 1) % self.num_ports
+                        self.accept_pointers[in_port] = (out_port + 1) % self.num_ports
+                    break
+                    
+        if matches:
+            self.cycles_with_scheduling += 1
+            
+        return matches
+
+
 def create_scheduler(config: SwitchConfig, voq_buffer: VOQBuffer) -> BaseScheduler:
     """
     Create scheduler instance based on configuration.
@@ -367,5 +429,7 @@ def create_scheduler(config: SwitchConfig, voq_buffer: VOQBuffer) -> BaseSchedul
         return RoundRobinScheduler(config, voq_buffer)
     elif config.scheduler_type == SchedulerType.iSLIP:
         return iSLIPScheduler(config, voq_buffer)
+    elif config.scheduler_type == SchedulerType.EDRRM:
+        return EDRRMScheduler(config, voq_buffer)
     else:
         raise ValueError(f"Unsupported scheduler type: {config.scheduler_type}")

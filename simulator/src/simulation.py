@@ -547,16 +547,28 @@ class NetworkSimulator:
         total_latency = 0.0
         total_hops = 0
         last_completion_time = 0.0
+        latencies = []
         
         for p in self.active_packets.values():
             if 'completion_time' in p:
                 completed += 1
-                total_latency += p.get('total_latency', 0)
+                lat = p.get('total_latency', 0)
+                total_latency += lat
+                latencies.append(lat)
                 total_hops += p.get('hops', 0)
                 last_completion_time = max(last_completion_time, p['completion_time'])
         
         stats['network']['completed_packets'] = completed
         stats['network']['avg_packet_latency_ns'] = total_latency / max(1, completed)
+        
+        # Calculate 99th percentile latency
+        if latencies:
+            latencies.sort()
+            idx = int(len(latencies) * 0.99)
+            stats['network']['latency_99th_ns'] = latencies[min(idx, len(latencies)-1)]
+        else:
+            stats['network']['latency_99th_ns'] = 0.0
+            
         stats['network']['total_hops'] = total_hops
         stats['network']['avg_hops'] = total_hops / max(1, completed)
         stats['network']['last_packet_completion_time_ns'] = last_completion_time

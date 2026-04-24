@@ -98,6 +98,7 @@ class SimulationResult:
     total_cycles: int
     avg_latency_ns: float
     max_latency_ns: float
+    latency_99th_ns: float
     throughput_gbps: float
     voq_overflow: bool
     drop_rate: float
@@ -118,6 +119,57 @@ class SimulationResult:
     performance_degradation_pct: float = 0.0 
     
     peak_voq_sizes_str: str = ""
+    occupancy_hist: Dict[int, int] = field(default_factory=dict)
+
+
+def analyze_trace(trace_file: str) -> Tuple[float, float, int]:
+    """
+    Analyze traffic trace to extract features for DSE.
+    f = [Iburst, Haddr, Smin]
+    """
+    from trace_parser import TraceParser
+    
+    parser = TraceParser(trace_file)
+    entries = parser.parse_all()
+    if not entries:
+        return 0.0, 0.0, 0
+    
+    # Smin: Minimum total packet size
+    s_min = min(e.header_size + e.body_size for e in entries)
+    
+    # Haddr: Entropy of destination addresses
+    dst_counts = {}
+    for e in entries:
+        dst_counts[e.dst_addr] = dst_counts.get(e.dst_addr, 0) + 1
+    
+    total_packets = len(entries)
+    h_addr = 0.0
+    for count in dst_counts.values():
+        p = count / total_packets
+        h_addr -= p * math.log2(p)
+        
+    # Iburst (IDC): Index of Dispersion for Counts
+    if total_packets < 2:
+        i_burst = 0.0
+    else:
+        min_t = min(e.time_ns for e in entries)
+        max_t = max(e.time_ns for e in entries)
+        duration = max_t - min_t
+        num_windows = 100
+        window_size = duration / num_windows
+        if window_size == 0:
+            i_burst = 0.0
+        else:
+            counts = [0] * num_windows
+            for e in entries:
+                idx = min(int((e.time_ns - min_t) / window_size), num_windows - 1)
+                counts[idx] += 1
+            
+            mean_n = sum(counts) / num_windows
+            var_n = sum((x - mean_n)**2 for x in counts) / (num_windows - 1) if num_windows > 1 else 0
+            i_burst = var_n / mean_n if mean_n > 0 else 0.0
+            
+    return i_burst, h_addr, s_min
 
 
 class ResourceEstimator:
@@ -337,6 +389,7 @@ def run_single_simulation(config: SwitchConfig, topology_file: str,
         'total_cycles': sw_stats.get('current_cycle', 0),
         'avg_latency_ns': sw_stats.get('average_latency_ns', 0.0),
         'max_latency_ns': 0.0, 
+        'latency_99th_ns': stats['network'].get('latency_99th_ns', 0.0),
         'throughput_gbps': sw_stats.get('throughput_gbps', 0.0),
         'voq_overflow': voq_overflow,
         'drop_rate': sw_stats.get('drop_rate', 0.0),
@@ -347,6 +400,7 @@ def run_single_simulation(config: SwitchConfig, topology_file: str,
         'peak_voq_sizes': peak_voq_sizes,
         'peak_voq_sizes_flat': peak_voq_sizes_flat,
         'buffer_stats': buffer_stats,
+        'occupancy_hist': buffer_stats.get('occupancy_hist', {}),
     }
 
 
@@ -356,8 +410,8 @@ def generate_phase1_configurations(num_ports: int,
     
     hash_types = [HashModuleType.FullLookupTable, HashModuleType.MultiBankHash]
     buffer_types = [BufferType.OneBufferPerPort, BufferType.NBuffersPerPort]
-    scheduler_types = [SchedulerType.RoundRobin, SchedulerType.iSLIP]
-    data_widths = [32, 64, 128, 256, 512, 640]
+    scheduler_types = [SchedulerType.RoundRobin, SchedulerType.iSLIP, SchedulerType.EDRRM]
+    data_widths = [256, 512, 1024]
     clock_freq = 250.0 
     
     for hash_type, buffer_type, sched_type, width in product(
@@ -640,12 +694,42 @@ def select_top_n_candidates(results: List[SimulationResult],
     return selected[:top_n]
 
 
+def find_optimal_queue_depth(occupancy_hist: Dict[Union[int, str], int], target_epsilon: float) -> int:
+    """
+    Find optimal queue depth from occupancy histogram for a target drop rate epsilon.
+    P(depth > d_opt) <= epsilon
+    """
+    if not occupancy_hist:
+        return 64
+    
+    # Convert string keys to int if necessary
+    hist = {int(k): v for k, v in occupancy_hist.items()}
+    
+    total_samples = sum(hist.values())
+    if total_samples == 0:
+        return 64
+        
+    sorted_items = sorted(hist.items())
+    
+    target_cumulative = (1.0 - target_epsilon) * total_samples
+    cumulative = 0
+    for depth, count in sorted_items:
+        cumulative += count
+        if cumulative >= target_cumulative:
+            return max(64, depth)
+            
+    return max(64, sorted_items[-1][0])
+
+
 def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
                  max_time_ns: float = 100000.0, num_ports: int = 8,
-                 enable_phase2: bool = True,
-                 phase2_top_n: int = 1,
+                 link_rate_gbps: float = 100.0,
+                 delta: float = 0.1,
+                 sla_latency_ns: float = 1000.0,
+                 target_epsilon: float = 0.01,
+                 max_bram: int = 2000,
+                 top_k: int = 3,
                  min_voq_size: int = 64,
-                 max_drop_rate: float = 0.01,
                  large_voq_size: int = 1048576):
     
     if not Path(topology_file).exists():
@@ -655,31 +739,49 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
         print(f"Error: Trace file not found: {trace_file}")
         return
     
-    configs = generate_phase1_configurations(num_ports, large_voq_size)
-    total_configs = len(configs)
-    
     print(f"="*60)
-    print(f"Design Space Exploration Scanner")
+    print(f"SPAC Design Space Exploration Scanner")
     print(f"Topology: {topology_file}, Trace: {trace_file}")
-    if enable_phase2:
-        print(f"Phase 2 Optimization: Enabled (Top {phase2_top_n} candidates)")
+    print(f"Constraints: SLA Latency={sla_latency_ns}ns, Max BRAM={max_bram}, Epsilon={target_epsilon}")
+    print(f"Parameters: LinkRate={link_rate_gbps}Gbps, Delta={delta}")
     print(f"="*60)
     
+    # Stage 1: Static Pruning
+    print("\nStage 1: Static Pruning...")
+    i_burst, h_addr, s_min = analyze_trace(trace_file)
+    print(f"  Trace Analysis: Iburst={i_burst:.2f}, Haddr={h_addr:.2f}, Smin={s_min}B")
+    
+    t_arrival = (s_min * 8) / link_rate_gbps # in ns
+    print(f"  T_arrival (at {link_rate_gbps}Gbps) = {t_arrival:.2f}ns")
+    
+    all_configs = generate_phase1_configurations(num_ports, large_voq_size)
+    active_configs = []
+    
+    for config in all_configs:
+        # Tproc = II / Freq
+        ii = LatencyEstimator.estimate_scheduler_ii(config.scheduler_type)
+        t_proc = ii / config.clock_frequency_mhz * 1000.0 # in ns
+        
+        if t_proc <= (1 + delta) * t_arrival:
+            active_configs.append(config)
+        else:
+            # Pruned
+            pass
+            
+    print(f"  Pruned {len(all_configs) - len(active_configs)} configs. {len(active_configs)} remaining.")
+    
+    # Stage 2: Coarse-grained Profiling (Surrogate Model)
+    print("\nStage 2: Coarse-grained Profiling...")
     results: List[SimulationResult] = []
-    sim_results_data: List[Dict] = [] 
-    configs_ran: List[SwitchConfig] = [] 
+    valid_results: List[SimulationResult] = []
     
-    
-    for config in tqdm(configs, desc="Phase 1", unit="config"):
+    for config in tqdm(active_configs, desc="Stage 2", unit="config"):
         try:
             resources = ResourceEstimator.estimate_total_resources(config)
             
             sim_result = run_single_simulation(
                 config, topology_file, trace_file, max_time_ns
             )
-            
-            peak_voq_sizes = sim_result.get('peak_voq_sizes', {})
-            peak_voq_flat = sim_result.get('peak_voq_sizes_flat', [])
             
             result = SimulationResult(
                 hash_module_type=config.hash_module_type.value,
@@ -712,6 +814,7 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
                 total_cycles=sim_result['total_cycles'],
                 avg_latency_ns=sim_result['avg_latency_ns'],
                 max_latency_ns=sim_result['max_latency_ns'],
+                latency_99th_ns=sim_result['latency_99th_ns'],
                 throughput_gbps=sim_result['throughput_gbps'],
                 voq_overflow=sim_result['voq_overflow'],
                 drop_rate=sim_result['drop_rate'],
@@ -720,89 +823,130 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
                 scheduler_utilization=sim_result['scheduler_utilization'],
                 line_rate_achieved_ratio=sim_result['line_rate_achieved_ratio'],
                 
-                phase=1,
-                voq_sizes_str="",
-                original_total_memory=0,
-                optimized_total_memory=0,
-                bram_saving_pct=0.0,
-                performance_degradation_pct=0.0,
-                peak_voq_sizes_str=",".join(map(str, peak_voq_flat)) if peak_voq_flat else "",
+                phase=2,
+                occupancy_hist=sim_result.get('occupancy_hist', {})
             )
             results.append(result)
-            sim_results_data.append(sim_result)
-            configs_ran.append(config)
             
-            tqdm.write(f"✓ {config.hash_module_type.value}/{config.buffer_type.value}/"
-                      f"{config.scheduler_type.value} Width={config.axis_data_width} -> "
-                      f"TX={sim_result['packets_transmitted']} "
-                      f"Drop={sim_result['packets_dropped']} "
-                      f"Lat={sim_result['avg_latency_ns']:.2f}ns")
+            if result.latency_99th_ns <= sla_latency_ns:
+                valid_results.append(result)
+                tqdm.write(f"  ✓ {config.hash_module_type.value}/{config.scheduler_type.value} W={config.axis_data_width} "
+                          f"Lat99={result.latency_99th_ns:.1f}ns -> Valid")
+            else:
+                tqdm.write(f"  ✗ {config.hash_module_type.value}/{config.scheduler_type.value} W={config.axis_data_width} "
+                          f"Lat99={result.latency_99th_ns:.1f}ns -> SLA Violation")
             
         except Exception as e:
             tqdm.write(f"✗ Error running config: {e}")
             continue
+            
+    # Stage 3: Statistical Sizing
+    print("\nStage 3: Statistical Sizing...")
+    valid_results.sort(key=lambda x: x.latency_99th_ns)
     
+    optimal_configs: List[SimulationResult] = []
     
-    top_candidates = select_top_n_candidates(results, sim_results_data, configs_ran, phase2_top_n)
-    
-    if top_candidates:
-        print(f"\nTop {len(top_candidates)} candidates selected:")
-        for i, (cfg, res, _) in enumerate(top_candidates):
-            print(f"  #{i+1}: {cfg.hash_module_type.value}/{cfg.buffer_type.value}/"
-                  f"{cfg.scheduler_type.value} Width={cfg.axis_data_width} "
-                  f"Latency={res.avg_latency_ns:.2f}ns Throughput={res.throughput_gbps:.2f}Gbps")
-    else:
-        print("No phases matched selection criteria")
-    
-    phase2_results = []
-    
-    if enable_phase2 and top_candidates:
-        print(f"\nRunning Phase 2 optimization for top candidates...")
-        for idx, (best_config, best_result, best_peak_voq) in enumerate(top_candidates):
-            opt_results = run_phase2_optimization(
-                best_config, best_result, best_peak_voq,
-                topology_file, trace_file, max_time_ns,
-                min_voq_size, max_drop_rate
+    for res in valid_results[:top_k]:
+        d_opt = find_optimal_queue_depth(res.occupancy_hist, target_epsilon)
+        
+        # Align to BRAM
+        # Create a temporary config to estimate resources
+        temp_config = SwitchConfig(
+            num_ports=res.num_ports,
+            hash_module_type=HashModuleType(res.hash_module_type),
+            buffer_type=BufferType(res.buffer_type),
+            scheduler_type=SchedulerType(res.scheduler_type),
+            global_voq_size=d_opt,
+            axis_data_width=res.axis_data_width,
+            clock_frequency_mhz=res.clock_frequency_mhz
+        )
+        
+        resources = ResourceEstimator.estimate_total_resources(temp_config)
+        
+        if resources.total_bram <= max_bram:
+            print(f"  Candidate: {res.hash_module_type}/{res.scheduler_type} W={res.axis_data_width}")
+            print(f"    d_opt={d_opt}B, total_bram={resources.total_bram} (limit={max_bram}) -> PASSED")
+            
+            # Final verification with optimized buffer
+            opt_sim_result = run_single_simulation(
+                temp_config, topology_file, trace_file, max_time_ns
             )
-            phase2_results.extend(opt_results)
-    elif enable_phase2:
-        print("Phase 2 skipped: No candidates from Phase 1")
-    
-    all_results = results + phase2_results
+            
+            final_res = deepcopy(res)
+            final_res.phase = 3
+            final_res.global_voq_size = d_opt
+            final_res.total_bram = resources.total_bram
+            final_res.buffer_bram = resources.buffer_bram
+            final_res.buffer_memory_bytes = resources.buffer_memory_bytes
+            final_res.avg_latency_ns = opt_sim_result['avg_latency_ns']
+            final_res.latency_99th_ns = opt_sim_result['latency_99th_ns']
+            final_res.drop_rate = opt_sim_result['drop_rate']
+            
+            # Populate voq_sizes_str for spac_builder.hpp compatibility
+            # In Stage 3, we use a uniform size d_opt for all VOQs
+            num_voqs = res.num_ports if res.buffer_type == BufferType.OneBufferPerPort.value else res.num_ports * res.num_ports
+            final_res.voq_sizes_str = ",".join([str(d_opt)] * num_voqs)
+            
+            optimal_configs.append(final_res)
+        else:
+            print(f"  Candidate: {res.hash_module_type}/{res.scheduler_type} W={res.axis_data_width}")
+            print(f"    d_opt={d_opt}B, total_bram={resources.total_bram} (limit={max_bram}) -> RESOURCE OVERFLOW")
+
+    all_results = results + optimal_configs
     
     if all_results:
         output_path = Path(output_file)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         
         with open(output_path, 'w', newline='', encoding='utf-8') as f:
-            writer = csv.DictWriter(f, fieldnames=asdict(all_results[0]).keys())
+            # Use field names from first result
+            field_names = list(asdict(all_results[0]).keys())
+            if 'occupancy_hist' in field_names:
+                field_names.remove('occupancy_hist')
+            
+            writer = csv.DictWriter(f, fieldnames=field_names)
             writer.writeheader()
             for result in all_results:
-                writer.writerow(asdict(result))
+                d = asdict(result)
+                # Ensure voq_overflow is "True" or "False" as a string for C++ comparison
+                d['voq_overflow'] = str(d['voq_overflow'])
+                
+                # Remove occupancy_hist from CSV as it's too large
+                if 'occupancy_hist' in d:
+                    del d['occupancy_hist']
+                writer.writerow(d)
         
         print(f"\nResults written to: {output_path}")
-        print(f"Total configurations evaluated: {len(all_results)}")
+        print(f"Total configurations evaluated: {len(results)}")
+        if optimal_configs:
+            print(f"Optimal configuration found: Latency={optimal_configs[0].latency_99th_ns:.1f}ns, BRAM={optimal_configs[0].total_bram}")
     else:
         print("No valid results to write")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Design Space Exploration (DSE) Scanner - Sweep switch configurations and optimize buffer sizes",
+        description="SPAC Design Space Exploration (DSE) Scanner - Matching Algorithm 1",
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
     
-    parser.add_argument('-t', '--topology', required=True)
-    parser.add_argument('-r', '--trace', required=True)
-    parser.add_argument('-o', '--output', required=True)
-    parser.add_argument('-m', '--max-time', type=float, default=100000.0)
-    parser.add_argument('-p', '--ports', type=int, default=8)
+    parser.add_argument('-t', '--topology', required=True, help="Network topology CSV")
+    parser.add_argument('-r', '--trace', required=True, help="Traffic trace CSV")
+    parser.add_argument('-o', '--output', required=True, help="Output CSV results")
+    parser.add_argument('-m', '--max-time', type=float, default=100000.0, help="Max simulation time (ns)")
+    parser.add_argument('-p', '--ports', type=int, default=8, help="Number of ports")
     
-    parser.add_argument('--no-phase2', action='store_true')
-    parser.add_argument('--phase2-top-n', type=int, default=1)
+    # Algorithm 1 Parameters
+    parser.add_argument('--link-rate', type=float, default=100.0, help="Link rate (Gbps) for Stage 1 pruning")
+    parser.add_argument('--delta', type=float, default=0.1, help="Timing relaxation factor (delta)")
+    parser.add_argument('--sla-latency', type=float, default=1000.0, help="SLA Latency constraint (99th percentile, ns)")
+    parser.add_argument('--epsilon', type=float, default=0.01, help="Target tail drop rate (epsilon) for sizing")
+    parser.add_argument('--max-bram', type=int, default=2000, help="Maximum BRAM capacity constraint")
+    parser.add_argument('--top-k', type=int, default=3, help="Top K candidates for Stage 3")
+    
+    # Other parameters
     parser.add_argument('--min-voq-size', type=int, default=64)
-    parser.add_argument('--max-drop-rate', type=float, default=0.01)
-    parser.add_argument('--large-buffer', type=int, default=1048576)
+    parser.add_argument('--large-buffer', type=int, default=1048576, help="Initial large buffer size for profiling")
     
     args = parser.parse_args()
     
@@ -813,10 +957,13 @@ def main():
             output_file=args.output,
             max_time_ns=args.max_time,
             num_ports=args.ports,
-            enable_phase2=not args.no_phase2,
-            phase2_top_n=args.phase2_top_n,
+            link_rate_gbps=args.link_rate,
+            delta=args.delta,
+            sla_latency_ns=args.sla_latency,
+            target_epsilon=args.epsilon,
+            max_bram=args.max_bram,
+            top_k=args.top_k,
             min_voq_size=args.min_voq_size,
-            max_drop_rate=args.max_drop_rate,
             large_voq_size=args.large_buffer
         )
         return 0
