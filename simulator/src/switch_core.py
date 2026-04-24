@@ -29,6 +29,7 @@ from rx_engine import RxEngineWrapper
 from hash_engine import HashEngine
 from buffer_voq import VOQBuffer, SharedMemoryBuffer, create_buffer
 from scheduler_base import BaseScheduler, create_scheduler
+from telemetry import TelemetryEngine
 from packet import Packet, Metadata, AxisWord, TraceEntry
 from pipeline_common import (
     ModuleActivityStats, TransferState, PipelineStageState,
@@ -202,6 +203,7 @@ class SwitchCore:
 
         self.rx_engine = RxEngineWrapper(config)
         self.hash_engine = HashEngine(config, self.routing_table, switch_id)
+        self.telemetry_engine = TelemetryEngine(config)
         self.voq_buffer = create_buffer(config)
         self.scheduler = create_scheduler(config, self.voq_buffer)
         
@@ -307,6 +309,7 @@ class SwitchCore:
         """Reset all switch modules and statistics to initial state."""
         self.rx_engine.reset()
         self.hash_engine.reset()
+        self.telemetry_engine.reset()
         self.voq_buffer.reset()
         self.scheduler.reset()
         
@@ -581,6 +584,9 @@ class SwitchCore:
                 meta_out = rx_engine.get_output_metadata()
                 
                 if data_out and meta_out:
+
+                    # Tap telemetry
+                    self.telemetry_engine.process_metadata(meta_out[0])
 
 
                     switch_arrival_time = rx_engine.current_arrival_time_ns
@@ -1133,6 +1139,7 @@ class SwitchCore:
 
             'rx_engine': self.rx_engine.get_statistics(),
             'hash_engine': self.hash_engine.get_statistics(),
+            'telemetry': self.telemetry_engine.get_statistics(),
             'buffer': {
                 **self.voq_buffer.get_statistics(),
                 'occupancy_hist': self.voq_buffer.occupancy_hist

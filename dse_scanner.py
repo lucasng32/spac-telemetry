@@ -38,7 +38,7 @@ if str(src_dir) not in sys.path:
 
 from config import (
     SwitchConfig, HashModuleType, BufferType, SchedulerType,
-    LatencyEstimator
+    LatencyEstimator, TelemetryType, TelemetryConfig
 )
 from simulation import NetworkSimulator
 
@@ -58,6 +58,10 @@ class ResourcePrediction:
     sched_bram: int = 0
     
     buffer_bram: int = 0
+    
+    telemetry_lut: int = 0
+    telemetry_ff: int = 0
+    telemetry_bram: int = 0
     
     total_lut: int = 0
     total_ff: int = 0
@@ -87,6 +91,9 @@ class SimulationResult:
     sched_ff: int
     sched_bram: int
     buffer_bram: int 
+    telemetry_lut: int
+    telemetry_ff: int
+    telemetry_bram: int
     total_lut: int
     total_ff: int
     total_bram: int
@@ -294,6 +301,26 @@ class ResourceEstimator:
         else:
             return global_voq_size * num_ports * (num_ports - 1)
     
+    @staticmethod
+    def estimate_telemetry_resources(telemetry_configs: List[TelemetryConfig]) -> Tuple[int, int, int]:
+        """
+        [PLACEHOLDER] Estimate resources for telemetry modules.
+        Exact resource values to be filled in later.
+        """
+        lut, ff, bram = 0, 0, 0
+        for config in telemetry_configs:
+            if config.type == TelemetryType.CMS:
+                # [PLACEHOLDER] CMS resource estimation
+                lut += 100
+                ff += 100
+                bram += 1
+            elif config.type == TelemetryType.HLL:
+                # [PLACEHOLDER] HLL resource estimation
+                lut += 50
+                ff += 50
+                bram += 1
+        return lut, ff, bram
+
     @classmethod
     def estimate_total_resources(cls, config: SwitchConfig, 
                                  voq_sizes: List[int] = None) -> ResourcePrediction:
@@ -323,6 +350,11 @@ class ResourceEstimator:
             config.global_voq_size, config.axis_data_width, voq_sizes
         )
         
+        # Telemetry
+        pred.telemetry_lut, pred.telemetry_ff, pred.telemetry_bram = cls.estimate_telemetry_resources(
+            getattr(config, 'telemetry_configs', [])
+        )
+        
         # Buffer memory
         pred.buffer_memory_bytes = cls.estimate_buffer_memory(
             config.buffer_type, config.num_ports,
@@ -330,9 +362,9 @@ class ResourceEstimator:
         )
         
         # Total
-        pred.total_lut = pred.hash_lut + pred.rx_lut + pred.sched_lut
-        pred.total_ff = pred.hash_ff + pred.rx_ff + pred.sched_ff
-        pred.total_bram = pred.hash_bram + pred.rx_bram + pred.buffer_bram
+        pred.total_lut = pred.hash_lut + pred.rx_lut + pred.sched_lut + pred.telemetry_lut
+        pred.total_ff = pred.hash_ff + pred.rx_ff + pred.sched_ff + pred.telemetry_ff
+        pred.total_bram = pred.hash_bram + pred.rx_bram + pred.buffer_bram + pred.telemetry_bram
         
         return pred
 
@@ -803,6 +835,9 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
                 sched_ff=resources.sched_ff,
                 sched_bram=resources.sched_bram,
                 buffer_bram=resources.buffer_bram,
+                telemetry_lut=resources.telemetry_lut,
+                telemetry_ff=resources.telemetry_ff,
+                telemetry_bram=resources.telemetry_bram,
                 total_lut=resources.total_lut,
                 total_ff=resources.total_ff,
                 total_bram=resources.total_bram,
@@ -863,6 +898,14 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
         
         resources = ResourceEstimator.estimate_total_resources(temp_config)
         
+        # Add back telemetry resources since temp_config doesn't have telemetry_configs
+        resources.telemetry_lut = res.telemetry_lut
+        resources.telemetry_ff = res.telemetry_ff
+        resources.telemetry_bram = res.telemetry_bram
+        resources.total_lut += res.telemetry_lut
+        resources.total_ff += res.telemetry_ff
+        resources.total_bram += res.telemetry_bram
+        
         if resources.total_bram <= max_bram:
             print(f"  Candidate: {res.hash_module_type}/{res.scheduler_type} W={res.axis_data_width}")
             print(f"    d_opt={d_opt}B, total_bram={resources.total_bram} (limit={max_bram}) -> PASSED")
@@ -876,6 +919,8 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
             final_res.phase = 3
             final_res.global_voq_size = d_opt
             final_res.total_bram = resources.total_bram
+            final_res.total_lut = resources.total_lut
+            final_res.total_ff = resources.total_ff
             final_res.buffer_bram = resources.buffer_bram
             final_res.buffer_memory_bytes = resources.buffer_memory_bytes
             final_res.avg_latency_ns = opt_sim_result['avg_latency_ns']

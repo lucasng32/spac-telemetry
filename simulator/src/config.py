@@ -54,6 +54,19 @@ class SchedulerType(Enum):
     EDRRM = "EDRRM"
 
 
+class TelemetryType(Enum):
+    """Telemetry module type enumeration."""
+    CMS = "CMS"
+    HLL = "HLL"
+
+
+@dataclass
+class TelemetryConfig:
+    """Configuration for a telemetry module."""
+    type: TelemetryType
+    params: Dict[str, int] = field(default_factory=dict)
+
+
 @dataclass
 class SwitchConfig:
     """
@@ -85,6 +98,9 @@ class SwitchConfig:
     hash_module_type: HashModuleType = HashModuleType.FullLookupTable
     buffer_type: BufferType = BufferType.OneBufferPerPort
     scheduler_type: SchedulerType = SchedulerType.iSLIP
+    
+
+    telemetry_configs: List[TelemetryConfig] = field(default_factory=list)
     
 
     max_queue_depth_log: int = 3
@@ -370,6 +386,30 @@ class LatencyEstimator:
             return 4
         return 1
 
+
+    @staticmethod
+    def estimate_telemetry_latency(telemetry_type: TelemetryType) -> int:
+        """
+        [PLACEHOLDER] Telemetry module latency.
+        Exact latency values to be filled in later.
+        """
+        if telemetry_type == TelemetryType.CMS:
+            return 1
+        elif telemetry_type == TelemetryType.HLL:
+            return 1
+        return 1
+    
+    @staticmethod
+    def estimate_telemetry_ii(telemetry_type: TelemetryType) -> int:
+        """
+        [PLACEHOLDER] Telemetry module initiation interval.
+        Exact II values to be filled in later.
+        """
+        if telemetry_type == TelemetryType.CMS:
+            return 1
+        elif telemetry_type == TelemetryType.HLL:
+            return 1
+        return 1
 
 class BusBandwidthModel:
     """
