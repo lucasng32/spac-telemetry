@@ -1,0 +1,48 @@
+\begin{tikzpicture}[font=\small, >=stealth,
+    box/.style={rectangle, draw, minimum width=2.0cm, minimum height=0.7cm, align=center},
+    mem/.style={rectangle, draw, minimum width=1.5cm, minimum height=0.5cm, align=center, fill=blue!8},
+    fun/.style={rectangle, draw, minimum width=1.5cm, minimum height=0.5cm, align=center}]
+
+  % Flow: left to right: Input -> LSQ -> Hash -> BRAMs -> Update
+  \node (input) [box]                               {Stream In};
+  \node (lsq)   [box, right=1.6cm of input]           {LSQ \\ $m$-window};
+  \node (hash)  [fun, right=1.6cm of lsq]             {Hash $d{\times}$};
+  \node (bram0) [mem, above right=0.7cm and 1.2cm of hash] {BRAM $C_0$};
+  \node (bram1) [mem, below=0.15cm of bram0]         {BRAM $C_1$};
+  \node (dots)  [below=0.05cm of bram1]               {$\vdots$};
+  \node (bramN) [mem, below=0.05cm of dots]          {BRAM $C_{d-1}$};
+
+  \draw[->,thick] (input) -- (lsq);
+  \draw[->,thick] (lsq)   -- (hash);
+  \draw[->,thick] (hash.east) -| (bram0.east);
+  \draw[->,thick] (hash.east) -| (bram1.east);
+  \draw[->,thick] (hash.east) -| (bramN.east);
+
+  % Write-back from update logic
+  \node (bypass) [fun, below=1.6cm of bram1, xshift=0.5cm] {Bypass\\$b$-deep};
+  \node (update) [box, left=1.5cm of bypass]         {Update\\Logic};
+
+  \draw[->,thick] (bram0.west) -| (bypass.east);
+  \draw[->,thick] (bram1.west) -| (bypass.east);
+  \draw[->,thick] (bramN.west) -| (bypass.east);
+  \draw[->,thick] (bypass) -- (update);
+  \draw[->,thick] (update.west) -| (bram0.west);
+  \draw[->,thick] (update.west) -| (bram1.west);
+  \draw[->,thick] (update.west) -| (bramN.west);
+
+  % Query path along the bottom
+  \node (qkey)  [box, below=1.2cm of update]          {Query Key};
+  \node (qhash) [fun, right=1.5cm of qkey]            {Hash};
+  \node (qmin)  [fun, right=2.5cm of qhash]           {Find Min};
+  \node (qout)  [box, right=1.5cm of qmin]            {Result};
+
+  \draw[->,thick] (qkey) -- (qhash);
+  \draw[->,thick] (qhash) -- (qmin);
+  \draw[->,thick] (qmin)  -- (qout);
+  \draw[->,thick] (qhash.east) -| ++(0.3,0) |- (bram0.south);
+  \draw[->,thick] (qhash.east) -| ++(0.3,0) |- (bram1.south);
+  \draw[->,thick] (qhash.east) -| ++(0.3,0) |- (bramN.south);
+  \draw[->,thick] (bram0.south) |- (qmin.north);
+  \draw[->,thick] (bram1.south) |- (qmin.north);
+  \draw[->,thick] (bramN.south) |- (qmin.north);
+\end{tikzpicture}

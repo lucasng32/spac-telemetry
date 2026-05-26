@@ -38,7 +38,8 @@ if str(src_dir) not in sys.path:
 
 from config import (
     SwitchConfig, HashModuleType, BufferType, SchedulerType,
-    LatencyEstimator, TelemetryType, TelemetryConfig
+    LatencyEstimator, TelemetryType, TelemetryConfig,
+    TelemetryResourceEstimator
 )
 from simulation import NetworkSimulator
 
@@ -62,10 +63,12 @@ class ResourcePrediction:
     telemetry_lut: int = 0
     telemetry_ff: int = 0
     telemetry_bram: int = 0
+    telemetry_dsp: int = 0
     
     total_lut: int = 0
     total_ff: int = 0
     total_bram: int = 0
+    total_dsp: int = 0
     
     buffer_memory_bytes: int = 0
 
@@ -180,84 +183,127 @@ def analyze_trace(trace_file: str) -> Tuple[float, float, int]:
 
 
 class ResourceEstimator:
+    """Resource estimation with CSV-backed interpolation from synthesis data.
     
-    BRAM_18K_BITS = 18 * 1024  # BRAM 18Kb = 18432 bits
-    BASE_BUS_WIDTH = 512 
+    Reads dse_results_switch_integrated.csv (columns: NP, hash_LUT, hash_FF,
+    rx_LUT, rx_FF, sched_LUT, sched_FF, sched_BRAM, telemetry_*).
+    Falls back to legacy polynomial models for MultiBankHash, iSLIP, and missing
+    port counts.
+    """
     
+    BRAM_18K_BITS = 18 * 1024
+    BASE_BUS_WIDTH = 1024  # Synthesis baseline for the integrated switch
+    _CACHE = None           # Lazy-loaded CSV data
+    
+    @classmethod
+    def _load_csv(cls):
+        if cls._CACHE is not None:
+            return cls._CACHE
+        cls._CACHE = {}
+        path = Path(__file__).resolve().parent / "dse_results_switch_integrated.csv"
+        if not path.exists():
+            return cls._CACHE
+        with open(path) as f:
+            for row in csv.DictReader(f):
+                np = int(row['NP'])
+                entry = {}
+                for k, v in row.items():
+                    if k == 'NP':
+                        continue
+                    try:
+                        entry[k] = int(v)
+                    except ValueError:
+                        try:
+                            entry[k] = float(v)
+                        except ValueError:
+                            entry[k] = v
+                cls._CACHE[np] = entry
+        return cls._CACHE
+    
+    @classmethod
+    def _interp(cls, col: str, num_ports: int, default: int = 0) -> int:
+        """Linear interpolate column 'col' from CSV against num_ports."""
+        cache = cls._load_csv()
+        if num_ports in cache and col in cache[num_ports]:
+            return cache[num_ports][col]
+        # Find nearest neighbours
+        nps = sorted(cache.keys())
+        if not nps:
+            return default
+        lo = max(n for n in nps if n <= num_ports) if any(n <= num_ports for n in nps) else nps[0]
+        hi = min(n for n in nps if n >= num_ports) if any(n >= num_ports for n in nps) else nps[-1]
+        if lo == hi:
+            return cache[lo].get(col, default)
+        v_lo = cache[lo].get(col, default)
+        v_hi = cache[hi].get(col, default)
+        t = (num_ports - lo) / (hi - lo) if hi != lo else 0
+        return int(v_lo + t * (v_hi - v_lo))
+
     @staticmethod
     def _apply_bus_width_scaling(value: int, axis_data_width: int, 
                                  is_bram: bool = False) -> int:
         if is_bram:
             return value 
-        
         ratio = axis_data_width / ResourceEstimator.BASE_BUS_WIDTH
-        
         if ratio > 1:
             return int(value * ratio * 0.6)
         elif ratio < 1:
             return int(value * ratio * 1.2)
-        else:
-            return value
+        return value
     
-    @staticmethod
-    def estimate_hash_resources(hash_type: HashModuleType, num_ports: int, 
+    @classmethod
+    def estimate_hash_resources(cls, hash_type: HashModuleType, num_ports: int, 
                                 hash_bits: int = 7,
-                                axis_data_width: int = 512) -> Tuple[int, int, int]:
-        n = num_ports
-        
+                                axis_data_width: int = 1024) -> Tuple[int, int, int]:
         if hash_type == HashModuleType.FullLookupTable:
-            lut_base = int(16 * n**2 + 658 * n + 129)
-            ff_base = int(91 * n**2 - 200 * n + 300)
+            lut = cls._interp('hash_LUT', num_ports, 1500)
+            ff  = cls._interp('hash_FF',  num_ports,  200)
             bram = 0
         else:
-            lut_base = int(716.5 * n**2 - 900 * n + 1296)
-            ff_base = int(198.667 * n**2 - 412.5 * n + 689.333)
+            # MultiBankHash — not in integrated CSV, keep legacy model
+            n = num_ports
+            lut = int(716.5 * n**2 - 900 * n + 1296)
+            ff  = int(198.667 * n**2 - 412.5 * n + 689.333)
             bram = 0 if hash_bits <= 8 else n
-        
-        lut = ResourceEstimator._apply_bus_width_scaling(lut_base, axis_data_width)
-        ff = ResourceEstimator._apply_bus_width_scaling(ff_base, axis_data_width)
-        
+        lut = ResourceEstimator._apply_bus_width_scaling(lut, axis_data_width)
+        ff  = ResourceEstimator._apply_bus_width_scaling(ff,  axis_data_width)
         return max(0, lut), max(0, ff), max(0, bram)
     
-    @staticmethod
-    def estimate_rx_resources(num_ports: int,
-                              axis_data_width: int = 512) -> Tuple[int, int, int]:
-        n = num_ports
-        lut_base = int(39 + 51 * n)
-        ff_base = int(7 + 557 * n)
-        bram = int(8 * n)
-        
-        lut = ResourceEstimator._apply_bus_width_scaling(lut_base, axis_data_width)
-        ff = ResourceEstimator._apply_bus_width_scaling(ff_base, axis_data_width)
-        
+    @classmethod
+    def estimate_rx_resources(cls, num_ports: int,
+                              axis_data_width: int = 1024) -> Tuple[int, int, int]:
+        lut = cls._interp('rx_LUT', num_ports, 140)
+        ff  = cls._interp('rx_FF',  num_ports, 1100)
+        bram = 0
+        lut = ResourceEstimator._apply_bus_width_scaling(lut, axis_data_width)
+        ff  = ResourceEstimator._apply_bus_width_scaling(ff,  axis_data_width)
         return lut, ff, bram
     
-    @staticmethod
-    def estimate_scheduler_resources(scheduler_type: SchedulerType, 
+    @classmethod
+    def estimate_scheduler_resources(cls, scheduler_type: SchedulerType, 
                                      buffer_type: BufferType,
                                      num_ports: int,
                                      queue_depth_log: int = 3,
-                                     axis_data_width: int = 512) -> Tuple[int, int, int]:
-        n = num_ports
-        
+                                     axis_data_width: int = 1024) -> Tuple[int, int, int]:
         if scheduler_type == SchedulerType.iSLIP:
+            # iSLIP — not in integrated CSV, keep legacy model
+            n = num_ports
             if buffer_type == BufferType.OneBufferPerPort:
-                lut_base = int(943.75 * n**2 - 655.5 * n + 137)
-                ff_base = int(564.833 * n**2 + 3055.5 * n - 5021.333)
+                lut = int(943.75 * n**2 - 655.5 * n + 137)
+                ff  = int(564.833 * n**2 + 3055.5 * n - 5021.333)
                 bram = int(21.286 * n - 20)
             else:
-                lut_base = int(744.583 * n**2 - 1000 * n + 1512.667)
-                ff_base = int(1023.167 * n**2 - 2398 * n + 5978.333)
+                lut = int(744.583 * n**2 - 1000 * n + 1512.667)
+                ff  = int(1023.167 * n**2 - 2398 * n + 5978.333)
                 bram = int(92.571 * n - 180)
         else:
-            lut_base = int(744.583 * n**2 - 1000 * n + 1512.667)
-            ff_base = int(1023.167 * n**2 - 2398 * n + 5978.333)
-            bram = int(92.571 * n - 180)
-        
-        lut = ResourceEstimator._apply_bus_width_scaling(lut_base, axis_data_width)
-        ff = ResourceEstimator._apply_bus_width_scaling(ff_base, axis_data_width)
+            # RoundRobin / EDRRM with NBuffersPerPort — from integrated CSV
+            lut  = cls._interp('sched_LUT',  num_ports, 3000)
+            ff   = cls._interp('sched_FF',   num_ports, 2000)
+            bram = cls._interp('sched_BRAM', num_ports, 20)
+        lut = ResourceEstimator._apply_bus_width_scaling(lut, axis_data_width)
+        ff  = ResourceEstimator._apply_bus_width_scaling(ff,  axis_data_width)
         bram = ResourceEstimator._apply_bus_width_scaling(bram, axis_data_width)
-        
         return max(0, lut), max(0, ff), max(0, bram)
     
     @staticmethod
@@ -301,25 +347,19 @@ class ResourceEstimator:
         else:
             return global_voq_size * num_ports * (num_ports - 1)
     
-    @staticmethod
-    def estimate_telemetry_resources(telemetry_configs: List[TelemetryConfig]) -> Tuple[int, int, int]:
-        """
-        [PLACEHOLDER] Estimate resources for telemetry modules.
-        Exact resource values to be filled in later.
-        """
-        lut, ff, bram = 0, 0, 0
-        for config in telemetry_configs:
-            if config.type == TelemetryType.CMS:
-                # [PLACEHOLDER] CMS resource estimation
-                lut += 100
-                ff += 100
-                bram += 1
-            elif config.type == TelemetryType.HLL:
-                # [PLACEHOLDER] HLL resource estimation
-                lut += 50
-                ff += 50
-                bram += 1
-        return lut, ff, bram
+    @classmethod
+    def estimate_telemetry_resources(cls, telemetry_configs: List[TelemetryConfig],
+                                      num_ports: int = 8) -> Tuple[int, int, int, int]:
+        """Calibrated telemetry resource estimates from integrated switch synthesis."""
+        lut = ff = bram = dsp = 0
+        if not telemetry_configs:
+            return lut, ff, bram, dsp
+        # Use CSV for the integrated telemetry_module_opt (includes CMS+HLL)
+        csv_lut = cls._interp('telemetry_LUT', num_ports, 9600)
+        csv_ff  = cls._interp('telemetry_FF',  num_ports, 10600)
+        csv_bram = cls._interp('telemetry_BRAM', num_ports, 8)
+        csv_dsp  = cls._interp('telemetry_DSP', num_ports, 19)
+        return csv_lut, csv_ff, csv_bram, csv_dsp
 
     @classmethod
     def estimate_total_resources(cls, config: SwitchConfig, 
@@ -351,9 +391,10 @@ class ResourceEstimator:
         )
         
         # Telemetry
-        pred.telemetry_lut, pred.telemetry_ff, pred.telemetry_bram = cls.estimate_telemetry_resources(
-            getattr(config, 'telemetry_configs', [])
-        )
+        pred.telemetry_lut, pred.telemetry_ff, pred.telemetry_bram, pred.telemetry_dsp = \
+            cls.estimate_telemetry_resources(
+                getattr(config, 'telemetry_configs', []), config.num_ports
+            )
         
         # Buffer memory
         pred.buffer_memory_bytes = cls.estimate_buffer_memory(
@@ -365,6 +406,7 @@ class ResourceEstimator:
         pred.total_lut = pred.hash_lut + pred.rx_lut + pred.sched_lut + pred.telemetry_lut
         pred.total_ff = pred.hash_ff + pred.rx_ff + pred.sched_ff + pred.telemetry_ff
         pred.total_bram = pred.hash_bram + pred.rx_bram + pred.buffer_bram + pred.telemetry_bram
+        pred.total_dsp = pred.telemetry_dsp
         
         return pred
 

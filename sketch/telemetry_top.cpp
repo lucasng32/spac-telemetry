@@ -3,7 +3,7 @@
 #include "common.hpp"
 #include "packet.hpp"
 
-#define BUILD_HLL
+#define BUILD_CMS
 
 #ifdef BUILD_CMS
 
@@ -80,6 +80,7 @@ void sketch_top(
 #ifdef BUILD_CMS
 
     hls::stream<sketch_pkt_t<sketch_key_t, sketch_val_t>> internal_sketch_pipe;
+    #pragma HLS STREAM variable = internal_sketch_pipe depth = 16
     meta_tap_cms(switch_meta_in, switch_meta_out, internal_sketch_pipe);
 
     cm_sketch<sketch_key_t, sketch_val_t, CFG_DEPTH, CFG_WIDTH, CFG_PRIME>(

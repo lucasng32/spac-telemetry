@@ -31,6 +31,7 @@ void cm_sketch(
     static V sketch_table[D][W];
 #pragma HLS ARRAY_PARTITION variable = sketch_table complete dim = 1
 #pragma HLS BIND_STORAGE variable = sketch_table type = RAM_T2P impl = BRAM
+#pragma HLS pipeline II = 1
 
     if (reset)
     {
@@ -39,7 +40,6 @@ void cm_sketch(
 #pragma HLS UNROLL
             for (int w = 0; w < W; w++)
             {
-#pragma HLS pipeline II = 1
                 sketch_table[d][w] = 0;
             }
         }

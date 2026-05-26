@@ -389,27 +389,124 @@ class LatencyEstimator:
 
     @staticmethod
     def estimate_telemetry_latency(telemetry_type: TelemetryType) -> int:
-        """
-        [PLACEHOLDER] Telemetry module latency.
-        Exact latency values to be filled in later.
-        """
+        """Telemetry module latency from HLS synthesis (XCU26, 100 MHz)."""
         if telemetry_type == TelemetryType.CMS:
-            return 1
+            return 6  # CMS II=2, Lat=6 @ KEY_BITS<=16. Falls to Lat=3 @ KEY_BITS=32
         elif telemetry_type == TelemetryType.HLL:
-            return 1
+            return 5  # HLL II=2, Lat=5 (INDEX_BITS>=7)
         return 1
     
     @staticmethod
     def estimate_telemetry_ii(telemetry_type: TelemetryType) -> int:
-        """
-        [PLACEHOLDER] Telemetry module initiation interval.
-        Exact II values to be filled in later.
-        """
+        """Telemetry module II from HLS synthesis."""
         if telemetry_type == TelemetryType.CMS:
-            return 1
+            return 2  # CMS: structural II=2 (BRAM T2P port limit)
         elif telemetry_type == TelemetryType.HLL:
-            return 1
+            return 2  # HLL: structural II=2 (BRAM T2P port limit)
         return 1
+
+
+class TelemetryResourceEstimator:
+    """Calibrated telemetry resource models from Vitis HLS synthesis (XCU26, 10 ns).
+    
+    CMS: piecewise-linear over D (2/4/8), W (64/256/1024), ACC (2/4/8/16), KEY_BITS (5-32).
+    HLL: piecewise over INDEX_BITS (6-12), BYPASS (2/4/8), KEY_BITS (8-128).
+    """
+    
+    # CMS base table: (D, W, ACC) -> (BRAM, DSP, FF, LUT, Fmax_MHz, II, Lat)
+    _CMS_BASE = {
+        (2, 64, 4):  (3, 2, 1603, 2582, 177.8, 2, 6),
+        (2, 64, 8):  (3, 2, 1880, 3215, 148.6, 2, 6),
+        (2, 256, 4): (3, 2, 1651, 2642, 177.8, 2, 6),
+        (2, 256, 8): (3, 2, 1928, 3275, 148.6, 2, 6),
+        (2, 1024, 4):(6, 2, 1685, 2666, 177.7, 2, 6),
+        (2, 1024, 8):(6, 2, 1962, 3299, 148.5, 2, 6),
+        (4, 64, 4):  (5, 6, 2773, 4621, 177.8, 2, 6),
+        (4, 64, 8):  (5, 6, 3050, 5254, 148.6, 2, 6),
+        (4, 256, 2): (5, 6, 2717, 4401, 184.3, 2, 6),
+        (4, 256, 4): (5, 6, 2857, 4713, 177.8, 2, 6),
+        (4, 256, 8): (5, 6, 3134, 5346, 148.6, 2, 6),
+        (4, 1024, 4):(10,6, 2932, 4769, 177.7, 2, 6),
+        (4, 1024, 8):(10,6, 3209, 5402, 148.5, 2, 6),
+        (8, 64, 4):  (12,8, 4466, 8079, 101.5, 2, 6),
+        (8, 64, 8):  (12,8, 4869, 8969, 101.5, 2, 6),
+        (8, 256, 4): (12,8, 4610, 8307, 101.5, 2, 6),
+        (8, 256, 8): (12,8, 5029, 9197, 101.5, 2, 6),
+        (8, 1024, 4):(24,8, 4721, 8395, 101.5, 2, 6),
+        (8, 1024, 8):(24,8, 5155, 9285, 101.5, 2, 6),
+    }
+    
+    # KEY_BITS=32 data: (D, W, ACC) -> (BRAM, DSP, FF, LUT, Fmax_MHz, II, Lat)
+    _CMS_KW32 = {
+        (2, 64, 4): (4, 0, 1350, 4008, 150.2, 2, 3),
+        (4, 256, 4): (8, 0, 2085, 7624, 149.6, 2, 3),
+        (4, 256, 8): (8, 0, 2469, 8298, 146.1, 2, 3),
+        (8, 1024, 4): (32, 0, 3745, 14424, 97.3, 2, 3),
+    }
+    
+    @classmethod
+    def estimate_cms(cls, D: int = 4, W: int = 256, ACC: int = 4,
+                     KEY_BITS: int = 5) -> Dict[str, int]:
+        """Estimate CMS resources."""
+        if KEY_BITS >= 32:
+            kw_key = (D, W, ACC)
+            if kw_key in cls._CMS_KW32:
+                b, dsp, ff, lut, fm, ii, lat = cls._CMS_KW32[kw_key]
+                return {"BRAM": b, "DSP": dsp, "FF": ff, "LUT": lut,
+                        "Fmax_MHz": fm, "II": ii, "Latency": lat}
+            # Fallback: scale baseline estimate
+            brat = 1.35
+            lrat = 1.62
+            frat = 0.73
+        
+        base_key = (D, W, ACC)
+        if base_key in cls._CMS_BASE:
+            b, dsp, ff, lut, fm, ii, lat = cls._CMS_BASE[base_key]
+        else:
+            b = int(D * 1.5 * (2 if W >= 1024 else 1))
+            dsp = 8 if D >= 8 else (6 if D >= 4 else 2)
+            ff = int(0.25 * D * W + 2700)
+            lut = int(0.45 * D * W + 4247)
+            fm = 101.5 if D >= 8 else 177.8
+            ii, lat = 2, 6
+        
+        if KEY_BITS >= 32:
+            lut = int(lut * lrat)
+            ff  = int(ff * frat)
+            b   = int(b * brat + 0.999)  # round up
+            dsp = 0
+            fm = min(fm, 150)
+            lat = 3
+        
+        return {"BRAM": b, "DSP": dsp, "FF": ff, "LUT": lut,
+                "Fmax_MHz": fm, "II": ii, "Latency": lat}
+    
+    @classmethod
+    def estimate_hll(cls, INDEX_BITS: int = 9, BYPASS: int = 4,
+                     KEY_BITS: int = 32) -> Dict[str, int]:
+        """Estimate HLL resources."""
+        if INDEX_BITS <= 6:
+            return {"BRAM": 0, "DSP": 16, "FF": 646, "LUT": 5068,
+                    "Fmax_MHz": 51.3, "II": 1, "Latency": 1}
+        
+        if INDEX_BITS <= 8:
+            bram = 0
+        elif INDEX_BITS <= 11:
+            bram = 2
+        else:
+            bram = 4
+        
+        dsp = 16
+        
+        if BYPASS == 2:
+            base_lut, base_ff = 1587, 607
+        elif BYPASS == 8:
+            base_lut, base_ff = 2582, 1010
+        else:
+            base_lut, base_ff = 2034, 790
+        
+        return {"BRAM": bram, "DSP": dsp, "FF": base_ff, "LUT": base_lut,
+                "Fmax_MHz": 136.0, "II": 2, "Latency": 5}
 
 class BusBandwidthModel:
     """

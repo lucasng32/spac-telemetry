@@ -4,6 +4,7 @@ SPAC.pdf
 /Experiment
 .DS_Store
 *.log
+logs/
 __pycache__
 /*_prj
 dse_auto_results.csv
@@ -11,3 +12,19 @@ Integrated_Profile/
 gen
 ns-allinone-3.44/
 ns-allinone-3.44.tar.bz2
+dse_cache/
+dse_cache_hll/
+dse_cache_switch/
+dse_cache_switch_integrated/
+project/
+cms_trial/
+baseline_prj/
+cms_prj/
+hll_prj/
+*.o
+*.exe
+csim.mk
+csim/
+cms/dse_results.csv
+hll/dse_results.csv
+*.pyc

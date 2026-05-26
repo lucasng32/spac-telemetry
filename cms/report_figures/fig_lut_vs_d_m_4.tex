@@ -1,0 +1,33 @@
+\begin{tikzpicture}
+\begin{axis}[
+  width=\textwidth, height=0.45\textwidth,
+  xlabel={Rows $d$},
+  ylabel={LUT count},
+  grid=both, grid style={gray!30},
+  legend pos=north west, legend cell align=left,
+  mark options={solid},
+  label style={font=\small}, tick label style={font=\small},
+]
+  \addplot[color=blue, mark=o]
+    coordinates {
+      (2, 2582)
+      (4, 4621)
+      (8, 8079)
+    };
+    \addlegendentry{$w =$ 64}
+  \addplot[color=red, mark=square]
+    coordinates {
+      (2, 2642)
+      (4, 4713)
+      (8, 8307)
+    };
+    \addlegendentry{$w =$ 256}
+  \addplot[color=green!60!black, mark=triangle]
+    coordinates {
+      (2, 2666)
+      (4, 4769)
+      (8, 8395)
+    };
+    \addlegendentry{$w =$ 1024}
+\end{axis}
+\end{tikzpicture}

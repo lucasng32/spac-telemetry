@@ -52,7 +52,7 @@ int main() {
         switch_top(rx, tx, 0, q_val, true, 1);
     }
     reset_ctrl = 0;
-    for (int i=0; i<128; i++) {
+    for (int i=0; i<1024; i++) {
         switch_top(rx, tx, 0, q_val, false, 0);
     }
 

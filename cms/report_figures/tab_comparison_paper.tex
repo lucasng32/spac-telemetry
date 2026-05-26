@@ -1,0 +1,26 @@
+\begin{table}[h]
+\centering
+\caption{Comparison with prior work (Ebrahim 2022, Table~3). Our data uses $m=8$, $b=4$, XCU26, 10\,ns.}
+\label{tab:paper_compare}
+\begin{tabular}{lcccccccc}
+\toprule
+ & & & & & \multicolumn{2}{c}{Throughput} \\
+\cmidrule{6-7}
+Design & $d$ & $w$ & II & Fmax & M upd/s & Eq.\ $\varepsilon$ & Device \\
+\midrule
+Paper [16,65536] & 16 & $2^{16}$ & 1 & 255 & 255 & 4.1e-05 & Arria 10 \\
+Paper [8,] & 8 & $2^{17}$ & 1 & 232 & 232 & 2.1e-05 & Arria 10 \\
+Paper [4,] & 4 & $2^{18}$ & 1 & 234 & 234 & 1e-05 & Arria 10 \\
+\midrule
+Ours & 2 & $64$ & 2 & 149 & 74.3 & 0.042473 & XCU26 \\
+Ours & 2 & $256$ & 2 & 149 & 74.3 & 0.010618 & XCU26 \\
+Ours & 2 & $1024$ & 2 & 148 & 74.2 & 0.002655 & XCU26 \\
+Ours & 4 & $64$ & 2 & 149 & 74.3 & 0.042473 & XCU26 \\
+Ours & 4 & $256$ & 2 & 149 & 74.3 & 0.010618 & XCU26 \\
+Ours & 4 & $1024$ & 2 & 148 & 74.2 & 0.002655 & XCU26 \\
+Ours & 8 & $64$ & 2 & 102 & 50.8 & 0.042473 & XCU26 \\
+Ours & 8 & $256$ & 2 & 102 & 50.8 & 0.010618 & XCU26 \\
+Ours & 8 & $1024$ & 2 & 102 & 50.8 & 0.002655 & XCU26 \\
+\bottomrule
+\end{tabular}
+\end{table}

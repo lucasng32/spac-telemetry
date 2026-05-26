@@ -1,0 +1,33 @@
+\begin{tikzpicture}
+\begin{axis}[
+  width=\textwidth, height=0.45\textwidth,
+  xlabel={Width $w$},
+  ylabel={BRAM-18K blocks},
+  grid=both, grid style={gray!30},
+  legend pos=north west, legend cell align=left,
+  mark options={solid},
+  label style={font=\small}, tick label style={font=\small},
+]
+  \addplot[color=blue, mark=o]
+    coordinates {
+      (64, 3)
+      (256, 3)
+      (1024, 6)
+    };
+    \addlegendentry{$D =$ 2}
+  \addplot[color=red, mark=square]
+    coordinates {
+      (64, 5)
+      (256, 5)
+      (1024, 10)
+    };
+    \addlegendentry{$D =$ 4}
+  \addplot[color=green!60!black, mark=triangle]
+    coordinates {
+      (64, 12)
+      (256, 12)
+      (1024, 24)
+    };
+    \addlegendentry{$D =$ 8}
+\end{axis}
+\end{tikzpicture}

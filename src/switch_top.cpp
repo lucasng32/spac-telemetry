@@ -3,7 +3,7 @@
 #include "rx_engine.hpp"
 #include "hash_engine.hpp"
 #include "scheduler.hpp"
-#include "telemetry.hpp"
+#include "telemetry_opt.hpp"
 #include <pthread.h>
 #include <stdio.h>
 
@@ -31,7 +31,7 @@ void telemetry_wrapper(
     ap_uint<1> reset_ctrl)
 {
 #pragma HLS INLINE
-    telemetry_module(meta_in, meta_out, query_key, query_val, reset || (bool)reset_ctrl);
+    telemetry_module_opt(meta_in, meta_out, query_key, query_val, reset || (bool)reset_ctrl);
 }
 
 void hash_wrapper( // hash can not parallelized

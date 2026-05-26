@@ -1,0 +1,22 @@
+\begin{tikzpicture}[font=\small, >=stealth,
+    box/.style={rectangle, draw, minimum width=2.0cm, minimum height=0.7cm, align=center},
+    mem/.style={rectangle, draw, minimum width=1.5cm, minimum height=0.5cm, align=center, fill=blue!8},
+    fun/.style={rectangle, draw, minimum width=1.5cm, minimum height=0.5cm, align=center}]
+
+  \node (input) [box] {Stream In};
+  \node (hash)  [fun, right=1.6cm of input] {Hash\\Murmur3};
+  \node (clz)   [fun, right=1.4cm of hash] {CLZ\\$\rho(w)$};
+  \node (bram)  [mem, above=1.0cm of clz] {BRAM\\Buckets};
+  \node (bypass)[fun, below=1.2cm of bram, xshift=0.5cm] {Bypass\\$b$-deep};
+  \node (query) [box, below=1.2cm of bypass] {Query Bucket};
+
+  \draw[->,thick] (input) -- (hash);
+  \draw[->,thick] (hash) -- (clz);
+  \draw[->,thick] (clz.east) -- ++(0.3,0) |- (bram.east);
+  \draw[->,thick] (bram.west) -| (bypass.east);
+  \draw[->,thick] (bypass.west) -- ++(-1.0,0) |- (bram.west);
+  \draw[->,thick] (query.east) -| (bram.south);
+  \draw[->,thick] (bram.south) |- (query.north);
+  \node (result) [box, right=1.2cm of query] {Result};
+  \draw[->,thick] (query) -- (result);
+\end{tikzpicture}
