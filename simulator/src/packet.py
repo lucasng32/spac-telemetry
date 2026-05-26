@@ -12,7 +12,7 @@ Based on HLS implementation (switch_hls/include/common.hpp).
 """
 
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Dict
 import math
 
 
@@ -31,6 +31,7 @@ class Metadata:
         pkt_len: Packet length in bytes
         broadcast: Broadcast flag (True if multicast)
         valid: Validity flag
+        field_values: Optional extended field storage (for field-aware telemetry)
     """
     src_addr: int
     dst_addr: int
@@ -38,6 +39,7 @@ class Metadata:
     pkt_len: int
     broadcast: bool = False
     valid: bool = True
+    field_values: Dict[str, int] = None
     
     def __post_init__(self):
         """Validate metadata on initialization."""
@@ -49,6 +51,47 @@ class Metadata:
             raise ValueError("Packet length must be non-negative")
         if self.dst_addr == -1:
             object.__setattr__(self, 'broadcast', True)
+        if self.field_values is None:
+            object.__setattr__(self, 'field_values', {})
+
+    _FIELD_ORDER = ['src_addr', 'dst_addr', 'dst_port', 'pkt_len']
+
+    def get_field(self, name=None, index=None) -> int:
+        """Return a protocol field value by name or positional index.
+
+        Args:
+            name: Field name string (e.g. 'flow_id', 'src_addr', 'dst_port')
+            index: Positional index (0=src_addr, 1=dst_addr, 2=dst_port, 3=pkt_len)
+
+        Returns:
+            Field value as integer.
+
+        Raises:
+            KeyError: If field name is not found.
+            IndexError: If index is out of range.
+        """
+        if index is not None:
+            if index < 0 or index >= len(self._FIELD_ORDER):
+                raise IndexError(f"Field index {index} out of range (0-{len(self._FIELD_ORDER) - 1})")
+            return getattr(self, self._FIELD_ORDER[index])
+
+        if name is None:
+            raise ValueError("Must provide name or index")
+
+        if name in self.field_values:
+            return self.field_values[name]
+
+        _name_map = {
+            'src_addr': 'src_addr', 'src': 'src_addr',
+            'dst_addr': 'dst_addr', 'dst': 'dst_addr',
+            'dst_port': 'dst_port', 'port': 'dst_port',
+            'pkt_len': 'pkt_len', 'len': 'pkt_len', 'length': 'pkt_len',
+            'flow_id': 'src_addr',
+        }
+        attr = _name_map.get(name)
+        if attr:
+            return getattr(self, attr)
+        raise KeyError(f"Field '{name}' not found in metadata")
 
 
 @dataclass

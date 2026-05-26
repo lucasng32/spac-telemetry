@@ -38,7 +38,7 @@ if str(src_dir) not in sys.path:
 
 from config import (
     SwitchConfig, HashModuleType, BufferType, SchedulerType,
-    LatencyEstimator, TelemetryType, TelemetryConfig,
+    LatencyEstimator, TelemetryType, TelemetryConfig, TelemetryTask,
     TelemetryResourceEstimator
 )
 from simulation import NetworkSimulator
@@ -349,17 +349,22 @@ class ResourceEstimator:
     
     @classmethod
     def estimate_telemetry_resources(cls, telemetry_configs: List[TelemetryConfig],
-                                      num_ports: int = 8) -> Tuple[int, int, int, int]:
-        """Calibrated telemetry resource estimates from integrated switch synthesis."""
+                                       num_ports: int = 8) -> Tuple[int, int, int, int]:
+        """Calibrated telemetry resource estimates from per-task parametric models."""
         lut = ff = bram = dsp = 0
         if not telemetry_configs:
             return lut, ff, bram, dsp
-        # Use CSV for the integrated telemetry_module_opt (includes CMS+HLL)
-        csv_lut = cls._interp('telemetry_LUT', num_ports, 9600)
-        csv_ff  = cls._interp('telemetry_FF',  num_ports, 10600)
-        csv_bram = cls._interp('telemetry_BRAM', num_ports, 8)
-        csv_dsp  = cls._interp('telemetry_DSP', num_ports, 19)
-        return csv_lut, csv_ff, csv_bram, csv_dsp
+
+        for cfg in telemetry_configs:
+            task = TelemetryTask.from_telemetry_config(cfg)
+            task.derive_dimensions()
+            est = task.estimate_resources()
+            lut += est.get('LUT', 0)
+            ff  += est.get('FF', 0)
+            bram += est.get('BRAM', 0)
+            dsp += est.get('DSP', 0)
+
+        return lut, ff, bram, dsp
 
     @classmethod
     def estimate_total_resources(cls, config: SwitchConfig, 
@@ -479,7 +484,8 @@ def run_single_simulation(config: SwitchConfig, topology_file: str,
 
 
 def generate_phase1_configurations(num_ports: int, 
-                                   large_voq_size: int = 1048576) -> List[SwitchConfig]:
+                                   large_voq_size: int = 1048576,
+                                   telemetry_configs: List[TelemetryConfig] = None) -> List[SwitchConfig]:
     configs = []
     
     hash_types = [HashModuleType.FullLookupTable, HashModuleType.MultiBankHash]
@@ -498,6 +504,7 @@ def generate_phase1_configurations(num_ports: int,
             hash_module_type=hash_type,
             buffer_type=buffer_type,
             scheduler_type=sched_type,
+            telemetry_configs=telemetry_configs if telemetry_configs else [],
             global_voq_size=large_voq_size,
             voq_sizes=None,
             axis_data_width=width,
@@ -802,9 +809,12 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
                  sla_latency_ns: float = 1000.0,
                  target_epsilon: float = 0.01,
                  max_bram: int = 2000,
+                 max_lut: int = 800000,
+                 max_dsp: int = 1000,
                  top_k: int = 3,
                  min_voq_size: int = 64,
-                 large_voq_size: int = 1048576):
+                 large_voq_size: int = 1048576,
+                 telemetry_configs: List[TelemetryConfig] = None):
     
     if not Path(topology_file).exists():
         print(f"Error: Topology file not found: {topology_file}")
@@ -816,7 +826,7 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
     print(f"="*60)
     print(f"SPAC Design Space Exploration Scanner")
     print(f"Topology: {topology_file}, Trace: {trace_file}")
-    print(f"Constraints: SLA Latency={sla_latency_ns}ns, Max BRAM={max_bram}, Epsilon={target_epsilon}")
+    print(f"Constraints: SLA Latency={sla_latency_ns}ns, Max BRAM={max_bram}, Max LUT={max_lut}, Max DSP={max_dsp}")
     print(f"Parameters: LinkRate={link_rate_gbps}Gbps, Delta={delta}")
     print(f"="*60)
     
@@ -828,19 +838,31 @@ def run_dse_scan(topology_file: str, trace_file: str, output_file: str,
     t_arrival = (s_min * 8) / link_rate_gbps # in ns
     print(f"  T_arrival (at {link_rate_gbps}Gbps) = {t_arrival:.2f}ns")
     
-    all_configs = generate_phase1_configurations(num_ports, large_voq_size)
+    all_configs = generate_phase1_configurations(num_ports, large_voq_size,
+                                                 telemetry_configs)
     active_configs = []
     
     for config in all_configs:
-        # Tproc = II / Freq
-        ii = LatencyEstimator.estimate_scheduler_ii(config.scheduler_type)
-        t_proc = ii / config.clock_frequency_mhz * 1000.0 # in ns
-        
-        if t_proc <= (1 + delta) * t_arrival:
-            active_configs.append(config)
-        else:
-            # Pruned
-            pass
+        ii_sched = LatencyEstimator.estimate_scheduler_ii(config.scheduler_type)
+        ii_telemetry = 0
+        if hasattr(config, 'telemetry_configs') and config.telemetry_configs:
+            ii_telemetry = 2
+        ii = max(ii_sched, ii_telemetry)
+        t_proc = ii / config.clock_frequency_mhz * 1000.0
+
+        if t_proc > (1 + delta) * t_arrival:
+            continue
+
+        resources = ResourceEstimator.estimate_total_resources(config)
+        non_buffer_bram = resources.total_bram - resources.buffer_bram
+        if non_buffer_bram > max_bram:
+            continue
+        if resources.total_lut > max_lut:
+            continue
+        if resources.total_dsp > max_dsp:
+            continue
+
+        active_configs.append(config)
             
     print(f"  Pruned {len(all_configs) - len(active_configs)} configs. {len(active_configs)} remaining.")
     
@@ -1029,13 +1051,38 @@ def main():
     parser.add_argument('--sla-latency', type=float, default=1000.0, help="SLA Latency constraint (99th percentile, ns)")
     parser.add_argument('--epsilon', type=float, default=0.01, help="Target tail drop rate (epsilon) for sizing")
     parser.add_argument('--max-bram', type=int, default=2000, help="Maximum BRAM capacity constraint")
+    parser.add_argument('--max-lut', type=int, default=800000, help="Maximum LUT capacity constraint")
+    parser.add_argument('--max-dsp', type=int, default=1000, help="Maximum DSP capacity constraint")
     parser.add_argument('--top-k', type=int, default=3, help="Top K candidates for Stage 3")
+    
+    parser.add_argument('--telemetry-configs', type=str, default=None,
+                        help="JSON list of telemetry configs, e.g. '[{\"type\":\"CMS\",\"width\":200,\"depth\":4,\"acc\":4,\"bypass\":4}]'")
     
     # Other parameters
     parser.add_argument('--min-voq-size', type=int, default=64)
     parser.add_argument('--large-buffer', type=int, default=1048576, help="Initial large buffer size for profiling")
     
     args = parser.parse_args()
+
+    telemetry_configs = None
+    if args.telemetry_configs:
+        import json
+        raw_list = json.loads(args.telemetry_configs)
+        telemetry_configs = []
+        for item in raw_list:
+            tc = TelemetryConfig(
+                type=TelemetryType(item['type']),
+                params={k: v for k, v in item.items() if k not in ('type', 'acc', 'bypass', 'key_name', 'key_width')}
+            )
+            if 'acc' in item:
+                tc.acc = item['acc']
+            if 'bypass' in item:
+                tc.bypass = item['bypass']
+            if 'key_name' in item:
+                tc.key_name = item['key_name']
+            if 'key_width' in item:
+                tc.key_width = item['key_width']
+            telemetry_configs.append(tc)
     
     try:
         run_dse_scan(
@@ -1049,9 +1096,12 @@ def main():
             sla_latency_ns=args.sla_latency,
             target_epsilon=args.epsilon,
             max_bram=args.max_bram,
+            max_lut=args.max_lut,
+            max_dsp=args.max_dsp,
             top_k=args.top_k,
             min_voq_size=args.min_voq_size,
-            large_voq_size=args.large_buffer
+            large_voq_size=args.large_buffer,
+            telemetry_configs=telemetry_configs
         )
         return 0
     except Exception as e:

@@ -68,6 +68,79 @@ class TelemetryConfig:
 
 
 @dataclass
+class TelemetryTask:
+    """Field-aware telemetry task with bound field, derived dimensions, and resource estimates.
+
+    Maps to C++ TelemetryTask in spac_builder.hpp.
+    Carries enough information to drive both simulation (field binding) and DSE (resource estimation).
+    """
+    type: TelemetryType
+    bound_field: str = ""
+    key_width: int = 0
+    error_bound: float = 0.01
+    confidence: float = 0.05
+    acc: int = -1
+    bypass: int = -1
+    width: int = 0
+    depth: int = 0
+    index_bits: int = 0
+    is_composite: bool = False
+
+    def derive_dimensions(self, target_clock_mhz: float = 100.0) -> None:
+        """Derive hardware dimensions from error bounds and target clock, populating width/depth/index_bits.
+        Only derives if dimensions are not already set (i.e. = 0)."""
+        import math
+        if self.type == TelemetryType.CMS:
+            if self.width <= 0:
+                self.width = max(64, int(math.ceil(math.exp(1.0) / self.error_bound)))
+            if self.depth <= 0:
+                self.depth = max(2, int(math.ceil(math.log(1.0 / self.confidence))))
+            if self.acc < 0:
+                self.acc = 4 if target_clock_mhz >= 178.0 else 8
+            if self.bypass < 0:
+                self.bypass = 4
+        elif self.type == TelemetryType.HLL:
+            if self.index_bits <= 0:
+                m = int(pow(1.04 / self.error_bound, 2))
+                self.index_bits = max(4, int(math.ceil(math.log2(m))))
+            if self.bypass < 0:
+                self.bypass = 4
+
+    def estimate_resources(self) -> Dict[str, int]:
+        """Estimate FPGA resources for this task using calibrated synthesis data."""
+        from config import TelemetryResourceEstimator
+        if self.type == TelemetryType.CMS:
+            return TelemetryResourceEstimator.estimate_cms(
+                D=self.depth if self.depth > 0 else 4,
+                W=self.width if self.width > 0 else 256,
+                ACC=self.acc, KEY_BITS=self.key_width if self.key_width > 0 else 5)
+        elif self.type == TelemetryType.HLL:
+            return TelemetryResourceEstimator.estimate_hll(
+                INDEX_BITS=self.index_bits if self.index_bits > 0 else 9,
+                BYPASS=self.bypass,
+                KEY_BITS=self.key_width if self.key_width > 0 else 32)
+        return {}
+
+    @classmethod
+    def from_telemetry_config(cls, cfg: TelemetryConfig) -> 'TelemetryTask':
+        """Convert bare TelemetryConfig to field-aware TelemetryTask."""
+        task = cls(type=cfg.type)
+        if cfg.type == TelemetryType.CMS:
+            task.width = cfg.params.get('width', 0)
+            task.depth = cfg.params.get('depth', 0)
+            task.acc = getattr(cfg, 'acc', 4)
+            task.bypass = getattr(cfg, 'bypass', 4)
+            task.key_width = getattr(cfg, 'key_width', 0)
+            task.bound_field = getattr(cfg, 'key_name', '')
+        elif cfg.type == TelemetryType.HLL:
+            task.index_bits = cfg.params.get('index_bits', 0)
+            task.bypass = getattr(cfg, 'bypass', 4)
+            task.key_width = getattr(cfg, 'key_width', 0)
+            task.bound_field = getattr(cfg, 'key_name', '')
+        return task
+
+
+@dataclass
 class SwitchConfig:
     """
     Network switch configuration parameters.
@@ -101,6 +174,7 @@ class SwitchConfig:
     
 
     telemetry_configs: List[TelemetryConfig] = field(default_factory=list)
+    telemetry_tasks: List[TelemetryTask] = field(default_factory=list)
     
 
     max_queue_depth_log: int = 3
@@ -184,7 +258,7 @@ class SwitchConfig:
         """
         if self.voq_sizes is None:
             return True
-        
+
         expected_length = self.num_ports if self.buffer_type == BufferType.OneBufferPerPort \
                           else self.num_ports * self.num_ports
         
@@ -196,6 +270,12 @@ class SwitchConfig:
             return False
         
         return True
+
+    def get_telemetry_tasks(self) -> 'List[TelemetryTask]':
+        """Return telemetry tasks, converting from configs if tasks list is empty."""
+        if self.telemetry_tasks:
+            return self.telemetry_tasks
+        return [TelemetryTask.from_telemetry_config(cfg) for cfg in self.telemetry_configs]
 
 
 def load_config(config_path: str) -> SwitchConfig:

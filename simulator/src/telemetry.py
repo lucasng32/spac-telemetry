@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional
 import math
 import logging
 
-from config import SwitchConfig, TelemetryType, LatencyEstimator
+from config import SwitchConfig, TelemetryType, TelemetryTask, LatencyEstimator
 from packet import Metadata
 
 logger = logging.getLogger(__name__)
@@ -82,24 +82,35 @@ class TelemetryEngine:
         self.config = config
         self.cms_instances = []
         self.hll_instances = []
-        
-        # [PLACEHOLDER] Overall telemetry pipeline latency/II
-        self.latency = 1 
-        self.ii = 1
+        self.cms_tasks = []
+        self.hll_tasks = []
+
+        self.latency = 0
+        self.ii = 0
         self.processing_cycles = 0
 
-        for t_cfg in getattr(config, 'telemetry_configs', []):
-            if t_cfg.type == TelemetryType.CMS:
-                width = t_cfg.params.get('width', 1024)
-                depth = t_cfg.params.get('depth', 4)
-                self.cms_instances.append(CountMinSketch(width, depth))
-                self.latency = max(self.latency, LatencyEstimator.estimate_telemetry_latency(t_cfg.type))
-                self.ii = max(self.ii, LatencyEstimator.estimate_telemetry_ii(t_cfg.type))
-            elif t_cfg.type == TelemetryType.HLL:
-                index_bits = t_cfg.params.get('index_bits', 6)
-                self.hll_instances.append(HyperLogLog(index_bits))
-                self.latency = max(self.latency, LatencyEstimator.estimate_telemetry_latency(t_cfg.type))
-                self.ii = max(self.ii, LatencyEstimator.estimate_telemetry_ii(t_cfg.type))
+        tasks = config.get_telemetry_tasks()
+        if not tasks:
+            self.latency = 1
+            self.ii = 1
+
+        for task in tasks:
+            task.derive_dimensions(config.clock_frequency_mhz)
+            if task.type == TelemetryType.CMS:
+                w = task.width if task.width > 0 else 1024
+                d = task.depth if task.depth > 0 else 4
+                self.cms_instances.append(CountMinSketch(w, d))
+                self.cms_tasks.append(task)
+            elif task.type == TelemetryType.HLL:
+                ib = task.index_bits if task.index_bits > 0 else 6
+                self.hll_instances.append(HyperLogLog(ib))
+                self.hll_tasks.append(task)
+
+        for t in [TelemetryType.CMS, TelemetryType.HLL]:
+            if (t == TelemetryType.CMS and self.cms_instances) or \
+               (t == TelemetryType.HLL and self.hll_instances):
+                self.latency = max(self.latency, LatencyEstimator.estimate_telemetry_latency(t))
+                self.ii = max(self.ii, LatencyEstimator.estimate_telemetry_ii(t))
                 
     def reset(self):
         for cms in self.cms_instances:
@@ -111,16 +122,22 @@ class TelemetryEngine:
     def process_metadata(self, metadata: Optional[Metadata]):
         if metadata is None:
             return
-            
-        # Tap into metadata for sketches
-        for cms in self.cms_instances:
-            # Using src_addr as a fallback for flow_id
-            flow_id = getattr(metadata, 'flow_id', metadata.src_addr) 
-            cms.process(flow_id, metadata.pkt_len)
-            
-        for hll in self.hll_instances:
-            # HLL tracks unique src_keys
-            hll.process(metadata.src_addr)
+
+        for i, cms in enumerate(self.cms_instances):
+            task = self.cms_tasks[i] if i < len(self.cms_tasks) else None
+            if task and task.bound_field:
+                key = metadata.get_field(name=task.bound_field)
+            else:
+                key = metadata.get_field(name='flow_id')
+            cms.process(key, metadata.pkt_len)
+
+        for i, hll in enumerate(self.hll_instances):
+            task = self.hll_tasks[i] if i < len(self.hll_tasks) else None
+            if task and task.bound_field:
+                key = metadata.get_field(name=task.bound_field)
+            else:
+                key = metadata.src_addr
+            hll.process(key)
 
     def get_statistics(self) -> dict:
         return {

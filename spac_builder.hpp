@@ -11,6 +11,8 @@
 #include <limits>
 #include <cmath>
 #include <map>
+#include <stdexcept>
+#include <algorithm>
 
 using builder::dyn_var;
 using builder::static_var;
@@ -50,6 +52,70 @@ namespace SPAC
     {
         TelemetryType type;
         std::map<std::string, int> params;
+        std::string key_name;
+        int key_width = 0;
+        int acc = 4;
+        int bypass = 4;
+    };
+
+    struct TelemetryTask
+    {
+        TelemetryType type;
+        NB::Field bound_field;
+        bool field_bound = false;
+        double error_bound = 0.01;
+        double confidence = 0.05;
+        int acc = -1;
+        int bypass = -1;
+        std::vector<NB::Field> composite_fields;
+        bool is_composite = false;
+
+        TelemetryTask &tracking(NB::Field f)
+        {
+            bound_field = f;
+            field_bound = true;
+            return *this;
+        }
+
+        TelemetryTask &tracking(std::vector<NB::Field> fields)
+        {
+            composite_fields = fields;
+            is_composite = true;
+            field_bound = true;
+            int total_width = 0;
+            std::string comp_name = "__composite__";
+            for (const auto &f : fields)
+            {
+                total_width += f.width;
+                comp_name += "_" + f.name;
+            }
+            bound_field = {comp_name, total_width, 0, ""};
+            return *this;
+        }
+
+        TelemetryTask &with_error(double e)
+        {
+            error_bound = e;
+            return *this;
+        }
+
+        TelemetryTask &with_confidence(double c)
+        {
+            confidence = c;
+            return *this;
+        }
+
+        TelemetryTask &with_acc(int a)
+        {
+            acc = a;
+            return *this;
+        }
+
+        TelemetryTask &with_bypass(int b)
+        {
+            bypass = b;
+            return *this;
+        }
     };
 
     enum class RequirementType
@@ -62,6 +128,8 @@ namespace SPAC
     {
         RequirementType type;
         double error_bound;
+        NB::Field bound_field;
+        bool field_bound = false;
     };
 
     using HashPolicy = std::variant<HashModuleType, AutoType>;
@@ -75,6 +143,7 @@ namespace SPAC
         NB::Field flow_id;
         bool flow_id_set = false;
         std::vector<NB::Field> all_fields;
+        std::map<std::string, NB::Field> field_by_name;
     };
     static ContextStore ctx;
 
@@ -92,7 +161,17 @@ namespace SPAC
 
     void register_field_internally(const std::string &name, int width, int offset, std::string type)
     {
-        ctx.all_fields.push_back({name, width, offset, type});
+        NB::Field f = {name, width, offset, type};
+        ctx.all_fields.push_back(f);
+        ctx.field_by_name[name] = f;
+    }
+
+    NB::Field get_field(const std::string &name)
+    {
+        auto it = ctx.field_by_name.find(name);
+        if (it != ctx.field_by_name.end())
+            return it->second;
+        throw std::runtime_error("[SPAC] Field not found: " + name);
     }
 
     struct PerfModel
@@ -116,6 +195,7 @@ namespace SPAC
         SchedulerPolicy scheduler = Auto;
         std::vector<KernelConfig> kernels;
         std::vector<TelemetryConfig> telemetry;
+        std::vector<TelemetryTask> telemetry_tasks;
         std::vector<Requirement> requirements;
 
         int num_ports = 4;
@@ -133,6 +213,14 @@ namespace SPAC
         void add_telemetry(TelemetryType type, std::map<std::string, int> params = {})
         {
             telemetry.push_back({type, params});
+        }
+
+        TelemetryTask &add_telemetry_task(TelemetryType type)
+        {
+            TelemetryTask task;
+            task.type = type;
+            telemetry_tasks.push_back(task);
+            return telemetry_tasks.back();
         }
 
         void add_requirement(RequirementType type, double error_bound)
@@ -153,28 +241,100 @@ namespace SPAC
         return result;
     }
 
-    void resolve_telemetry(SwitchConfig &sw)
+    int resolve_cms_acc(double target_clock_mhz = 100.0)
     {
-        for (const auto &req : sw.requirements)
+        return (target_clock_mhz >= 178.0) ? 4 : 8;
+    }
+
+    void resolve_telemetry(SwitchConfig &sw, double target_clock_mhz = 100.0)
+    {
+        bool have_tasks = !sw.telemetry_tasks.empty();
+
+        if (have_tasks)
         {
-            if (req.type == RequirementType::Frequency)
+            sw.telemetry.clear();
+            for (auto &task : sw.telemetry_tasks)
             {
-                // Simple heuristic for CMS: width = 2/epsilon, depth = log(1/delta)
-                // For simplicity, let's fix delta=0.05, depth=4
-                int width = (int)(2.0 / req.error_bound);
-                if (width < 64)
-                    width = 64;
-                sw.add_telemetry(TelemetryType::CMS, {{"width", width}, {"depth", 4}});
+                TelemetryConfig cfg;
+                cfg.type = task.type;
+
+                if (task.field_bound)
+                    cfg.key_name = task.bound_field.name;
+                cfg.key_width = task.field_bound ? task.bound_field.width : 0;
+
+                if (task.type == TelemetryType::CMS)
+                {
+                    int width = (int)std::ceil(std::exp(1.0) / task.error_bound);
+                    if (width < 64)
+                        width = 64;
+                    int depth = (int)std::ceil(std::log(1.0 / task.confidence));
+                    if (depth < 2)
+                        depth = 2;
+                    int acc = (task.acc >= 0) ? task.acc : resolve_cms_acc(target_clock_mhz);
+                    int bypass = (task.bypass >= 0) ? task.bypass : 4;
+
+                    cfg.params["width"] = width;
+                    cfg.params["depth"] = depth;
+                    cfg.acc = acc;
+                    cfg.bypass = bypass;
+                }
+                else if (task.type == TelemetryType::HLL)
+                {
+                    int m = (int)std::pow(1.04 / task.error_bound, 2);
+                    int index_bits = (int)std::ceil(std::log2(m));
+                    if (index_bits < 4)
+                        index_bits = 4;
+                    int bypass = (task.bypass >= 0) ? task.bypass : 4;
+
+                    cfg.params["index_bits"] = index_bits;
+                    cfg.bypass = bypass;
+                }
+                sw.telemetry.push_back(cfg);
             }
-            else if (req.type == RequirementType::Cardinality)
+        }
+        else
+        {
+            for (const auto &req : sw.requirements)
             {
-                // Simple heuristic for HLL: error ~ 1.04/sqrt(m)
-                // m = (1.04 / error)^2
-                int m = (int)std::pow(1.04 / req.error_bound, 2);
-                int index_bits = (int)std::ceil(std::log2(m));
-                if (index_bits < 4)
-                    index_bits = 4;
-                sw.add_telemetry(TelemetryType::HLL, {{"index_bits", index_bits}});
+                if (req.type == RequirementType::Frequency)
+                {
+                    int width = (int)(2.0 / req.error_bound);
+                    if (width < 64)
+                        width = 64;
+                    TelemetryConfig cfg;
+                    cfg.type = TelemetryType::CMS;
+                    cfg.params = {{"width", width}, {"depth", 4}};
+                    cfg.acc = resolve_cms_acc(target_clock_mhz);
+                    cfg.bypass = 4;
+                    if (req.field_bound)
+                    {
+                        cfg.key_name = req.bound_field.name;
+                        cfg.key_width = req.bound_field.width;
+                    }
+                    else if (ctx.flow_id_set)
+                    {
+                        cfg.key_name = ctx.flow_id.name;
+                        cfg.key_width = ctx.flow_id.width;
+                    }
+                    sw.telemetry.push_back(cfg);
+                }
+                else if (req.type == RequirementType::Cardinality)
+                {
+                    int m = (int)std::pow(1.04 / req.error_bound, 2);
+                    int index_bits = (int)std::ceil(std::log2(m));
+                    if (index_bits < 4)
+                        index_bits = 4;
+                    TelemetryConfig cfg;
+                    cfg.type = TelemetryType::HLL;
+                    cfg.params = {{"index_bits", index_bits}};
+                    cfg.bypass = 4;
+                    if (req.field_bound)
+                    {
+                        cfg.key_name = req.bound_field.name;
+                        cfg.key_width = req.bound_field.width;
+                    }
+                    sw.telemetry.push_back(cfg);
+                }
             }
         }
     }
@@ -188,6 +348,28 @@ namespace SPAC
             return;
         std::string dse_output_file = "dse_auto_results.csv";
         std::string cmd = "python3 dse_scanner.py -t " + sw.topology_file + " -r " + sw.trace_file + " -o " + dse_output_file;
+
+        if (!sw.telemetry.empty())
+        {
+            std::stringstream json;
+            json << " --telemetry-configs '[";
+            for (size_t i = 0; i < sw.telemetry.size(); i++)
+            {
+                const auto &t = sw.telemetry[i];
+                if (i > 0)
+                    json << ",";
+                json << "{\"type\":\"" << (t.type == TelemetryType::CMS ? "CMS" : "HLL") << "\"";
+                for (const auto &p : t.params)
+                    json << ",\"" << p.first << "\":" << p.second;
+                json << ",\"acc\":" << t.acc << ",\"bypass\":" << t.bypass;
+                if (!t.key_name.empty())
+                    json << ",\"key_name\":\"" << t.key_name << "\""
+                         << ",\"key_width\":" << t.key_width;
+                json << "}";
+            }
+            json << "]'";
+            cmd += json.str();
+        }
         std::cout << cmd << std::endl;
         if (system(cmd.c_str()) != 0)
         {
@@ -512,6 +694,13 @@ namespace SPAC
                 int depth = t.params.count("depth") ? t.params.at("depth") : 4;
                 out << "#define CMS_WIDTH " << width << "\n";
                 out << "#define CMS_DEPTH " << depth << "\n";
+                out << "#define CMS_ACC " << t.acc << "\n";
+                out << "#define CMS_BYPASS " << t.bypass << "\n";
+                if (!t.key_name.empty())
+                {
+                    out << "#define CMS_KEY_NAME \"" << t.key_name << "\"\n";
+                    out << "#define CMS_KEY_WIDTH " << t.key_width << "\n";
+                }
             }
             if (t.type == TelemetryType::HLL)
             {
@@ -519,6 +708,12 @@ namespace SPAC
                 out << "#define SPAC_ENABLE_HLL 1\n";
                 int index_bits = t.params.count("index_bits") ? t.params.at("index_bits") : 6;
                 out << "#define HLL_INDEX_BITS " << index_bits << "\n";
+                out << "#define HLL_BYPASS " << t.bypass << "\n";
+                if (!t.key_name.empty())
+                {
+                    out << "#define HLL_KEY_NAME \"" << t.key_name << "\"\n";
+                    out << "#define HLL_KEY_WIDTH " << t.key_width << "\n";
+                }
             }
         }
         if (enable_cms || enable_hll)
@@ -527,5 +722,170 @@ namespace SPAC
         }
 
         std::cout << "[SPAC] Generated " << filename << " based on configuration.\n";
+    }
+
+    struct TelemetryResources
+    {
+        int bram = 0, dsp = 0, lut = 0, ff = 0;
+        int fmax_mhz = 200, ii = 2, latency = 6;
+    };
+
+    TelemetryResources estimate_telemetry_resources(const TelemetryConfig &cfg)
+    {
+        TelemetryResources r;
+
+        if (cfg.type == TelemetryType::CMS)
+        {
+            int D = cfg.params.count("depth") ? cfg.params.at("depth") : 4;
+            int W = cfg.params.count("width") ? cfg.params.at("width") : 256;
+            int ACC = cfg.acc;
+            int KW = cfg.key_width > 0 ? cfg.key_width : 5;
+
+            if (KW >= 32)
+            {
+                if (D <= 2 && W <= 64)
+                    r = {4, 0, 4008, 1350, 150, 2, 3};
+                else if (D <= 4 && W <= 256 && ACC <= 4)
+                    r = {8, 0, 7624, 2085, 150, 2, 3};
+                else if (D <= 4 && W <= 256 && ACC <= 8)
+                    r = {8, 0, 8298, 2469, 146, 2, 3};
+                else
+                    r = {32, 0, 14424, 3745, 97, 2, 3};
+            }
+            else
+            {
+                int base_lut, base_ff, base_bram;
+                if (D <= 2)
+                {
+                    if (W <= 64)
+                    {
+                        base_bram = 3;
+                        base_lut = ACC <= 4 ? 2582 : 3215;
+                        base_ff = ACC <= 4 ? 1603 : 1880;
+                    }
+                    else if (W <= 256)
+                    {
+                        base_bram = 3;
+                        base_lut = ACC <= 4 ? 2642 : 3275;
+                        base_ff = ACC <= 4 ? 1651 : 1928;
+                    }
+                    else
+                    {
+                        base_bram = 6;
+                        base_lut = ACC <= 4 ? 2666 : 3299;
+                        base_ff = ACC <= 4 ? 1685 : 1962;
+                    }
+                    r.dsp = 2;
+                    r.fmax_mhz = ACC <= 4 ? 178 : 149;
+                }
+                else if (D <= 4)
+                {
+                    if (W <= 64)
+                    {
+                        base_bram = 5;
+                        base_lut = ACC <= 4 ? 4621 : 5254;
+                        base_ff = ACC <= 4 ? 2773 : 3050;
+                    }
+                    else if (W <= 256)
+                    {
+                        base_bram = 5;
+                        if (ACC <= 2)
+                        {
+                            base_lut = 4401;
+                            base_ff = 2717;
+                            r.fmax_mhz = 184;
+                        }
+                        else if (ACC <= 4)
+                        {
+                            base_lut = 4713;
+                            base_ff = 2857;
+                            r.fmax_mhz = 178;
+                        }
+                        else
+                        {
+                            base_lut = 5346;
+                            base_ff = 3134;
+                            r.fmax_mhz = 149;
+                        }
+                    }
+                    else
+                    {
+                        base_bram = 10;
+                        base_lut = ACC <= 4 ? 4769 : 5402;
+                        base_ff = ACC <= 4 ? 2932 : 3209;
+                        r.fmax_mhz = ACC <= 4 ? 178 : 149;
+                    }
+                    r.dsp = 6;
+                }
+                else
+                {
+                    if (W <= 64)
+                    {
+                        base_bram = 12;
+                        base_lut = ACC <= 4 ? 8079 : 8969;
+                        base_ff = ACC <= 4 ? 4466 : 4869;
+                    }
+                    else if (W <= 256)
+                    {
+                        base_bram = 12;
+                        base_lut = ACC <= 4 ? 8307 : 9197;
+                        base_ff = ACC <= 4 ? 4610 : 5029;
+                    }
+                    else
+                    {
+                        base_bram = 24;
+                        base_lut = ACC <= 4 ? 8395 : 9285;
+                        base_ff = ACC <= 4 ? 4721 : 5155;
+                    }
+                    r.dsp = 8;
+                    r.fmax_mhz = 102;
+                }
+                r.bram = base_bram;
+                r.lut = base_lut;
+                r.ff = base_ff;
+            }
+            r.ii = 2;
+            r.latency = (KW >= 32) ? 3 : 6;
+        }
+        else if (cfg.type == TelemetryType::HLL)
+        {
+            int IB = cfg.params.count("index_bits") ? cfg.params.at("index_bits") : 9;
+            int BYP = cfg.bypass;
+
+            if (IB <= 6)
+            {
+                r = {0, 16, 5068, 646, 51, 1, 1};
+                return r;
+            }
+
+            if (IB <= 8)
+                r.bram = 0;
+            else if (IB <= 11)
+                r.bram = 2;
+            else
+                r.bram = 4;
+
+            r.dsp = 16;
+            if (BYP == 2)
+            {
+                r.lut = 1587;
+                r.ff = 607;
+            }
+            else if (BYP == 8)
+            {
+                r.lut = 2582;
+                r.ff = 1010;
+            }
+            else
+            {
+                r.lut = 2034;
+                r.ff = 790;
+            }
+            r.fmax_mhz = 136;
+            r.ii = 2;
+            r.latency = 5;
+        }
+
+        return r;
     }
 }
