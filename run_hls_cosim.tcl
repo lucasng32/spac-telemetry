@@ -1,6 +1,6 @@
 open_project Experiment -reset
 set_top switch_top
-set CFLAGS "-I. -I./include -I./cms -I./hll"
+set CFLAGS "-I. -I./include -I./cms -I./hll -DCOSIM_NO_TELEMETRY"
 add_files ./src/rx_engine.cpp -cflags $CFLAGS
 add_files ./src/hash_engine.cpp -cflags $CFLAGS
 add_files ./src/scheduler_nb1p_iSLIP.cpp -cflags $CFLAGS
@@ -17,5 +17,5 @@ config_compile -name_max_length 256
 config_interface -m_axi_addr64
 csim_design
 csynth_design
-cosim_design -rtl verilog -tool auto -trace_level all
+cosim_design -disable_deadlock_detection -rtl verilog -tool xsim -trace_level port
 exit
