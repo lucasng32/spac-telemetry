@@ -1,6 +1,6 @@
 open_project Experiment -reset
 set_top switch_top
-set CFLAGS "-I. -I./include -I./cms -I./hll -DCOSIM_NO_TELEMETRY"
+set CFLAGS "-I. -I./include -I./cms -I./hll"
 add_files ./src/rx_engine.cpp -cflags $CFLAGS
 add_files ./src/hash_engine.cpp -cflags $CFLAGS
 add_files ./src/scheduler_nb1p_iSLIP.cpp -cflags $CFLAGS
