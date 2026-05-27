@@ -235,9 +235,10 @@ static void run_cycles(axis_strm (&rx)[NUM_PORTS],
                        int cycles,
                        ap_uint<1> &rst)
 {
+    ap_uint<32> q_val = 0;
     for (int c = 0; c < cycles; ++c)
     {
-        switch_top(rx, tx, rst);
+        switch_top(rx, tx, 0, q_val, false, rst);
         // for (int p = 0; p < NUM_PORTS; p++) {
         //     if (tx[p].size() > 0) {
         //         printf("cycle = %d, port = %d, size = %d \n", c, p, (int)tx[p].size());
