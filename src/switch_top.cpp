@@ -3,7 +3,7 @@
 #include "rx_engine.hpp"
 #include "hash_engine.hpp"
 #include "scheduler.hpp"
-#ifndef COSIM_NO_TELEMETRY
+#if defined(SPAC_ENABLE_TELEMETRY) && !defined(COSIM_NO_TELEMETRY)
 #include "telemetry_opt.hpp"
 #endif
 #include <pthread.h>
@@ -24,33 +24,19 @@ void rx_wrapper(
     }
 }
 
-#ifndef COSIM_NO_TELEMETRY
-void telemetry_wrapper(
-    meta_strm meta_in[NUM_PORTS],
-    meta_strm meta_out[NUM_PORTS],
-    ap_uint<32> query_key,
-    ap_uint<32> &query_val,
-    bool reset,
-    ap_uint<1> reset_ctrl)
-{
-#pragma HLS INLINE
-    telemetry_module_opt(meta_in, meta_out, query_key, query_val, reset || (bool)reset_ctrl);
-}
-#endif
-
 void hash_wrapper(
-    meta_strm meta_after_rx[NUM_PORTS],
+    meta_strm meta_input[NUM_PORTS],
     meta_strm meta_after_hash[NUM_PORTS],
     ap_uint<1> reset_ctrl)
 {
 #pragma HLS INLINE
     if (HASH_MODULE_TYPE == HashModuleType::MultiBankHash)
     {
-        multi_bank_hash(meta_after_rx, meta_after_hash, reset_ctrl);
+        multi_bank_hash(meta_input, meta_after_hash, reset_ctrl);
     }
     else if (HASH_MODULE_TYPE == HashModuleType::FullLookupTable)
     {
-        full_lookup_table(meta_after_rx, meta_after_hash, reset_ctrl);
+        full_lookup_table(meta_input, meta_after_hash, reset_ctrl);
     }
 }
 
@@ -108,27 +94,76 @@ void switch_top(
 
     axis_strmi data_after_rx[NUM_PORTS];
     meta_strm meta_after_rx[NUM_PORTS];
-#ifndef COSIM_NO_TELEMETRY
-    meta_strm meta_after_telemetry[NUM_PORTS];
-#endif
     meta_strm meta_after_hash[NUM_PORTS];
 #pragma HLS STREAM variable = data_after_rx depth = 64
 #pragma HLS STREAM variable = meta_after_rx depth = 64
-#ifndef COSIM_NO_TELEMETRY
-#pragma HLS STREAM variable = meta_after_telemetry depth = 64
-#endif
 #pragma HLS STREAM variable = meta_after_hash depth = 64
 #pragma HLS array_partition variable = data_after_rx complete dim = 1
 #pragma HLS array_partition variable = meta_after_rx complete dim = 1
-#ifndef COSIM_NO_TELEMETRY
-#pragma HLS array_partition variable = meta_after_telemetry complete dim = 1
-#endif
 #pragma HLS array_partition variable = meta_after_hash complete dim = 1
 
     rx_wrapper(rx, data_after_rx, meta_after_rx, reset_ctrl);
 
-#ifndef COSIM_NO_TELEMETRY
-    telemetry_wrapper(meta_after_rx, meta_after_telemetry, telemetry_query_key, telemetry_query_val, telemetry_reset, reset_ctrl);
+#if defined(SPAC_ENABLE_TELEMETRY) && !defined(COSIM_NO_TELEMETRY)
+    meta_strm meta_after_telemetry[NUM_PORTS];
+#pragma HLS STREAM variable = meta_after_telemetry depth = 64
+#pragma HLS array_partition variable = meta_after_telemetry complete dim = 1
+
+    // --- Flat telemetry pipeline (no nested DATAFLOW) ---
+    {
+        meta_strm meta_to_merge[NUM_PORTS];
+#pragma HLS STREAM variable = meta_to_merge depth = 16
+#pragma HLS ARRAY_PARTITION variable = meta_to_merge complete dim = 1
+
+        meta_tap_all(meta_after_rx, meta_after_telemetry, meta_to_merge);
+
+        meta_strm merged_meta("merged_meta");
+#pragma HLS STREAM variable = merged_meta depth = 16
+        meta_merger(meta_to_merge, merged_meta);
+
+#if defined(SPAC_ENABLE_CMS) && defined(SPAC_ENABLE_HLL)
+        meta_strm meta_to_cms("meta_to_cms");
+        meta_strm meta_to_hll("meta_to_hll");
+#pragma HLS STREAM variable = meta_to_cms depth = 16
+#pragma HLS STREAM variable = meta_to_hll depth = 16
+        meta_splitter(merged_meta, meta_to_cms, meta_to_hll);
+#endif
+
+#ifdef SPAC_ENABLE_CMS
+        hls::stream<sketch_pkt_t<spac_flow_id_t, cms_val_t>> cms_pipe("cms_pipe");
+#pragma HLS STREAM variable = cms_pipe depth = 16
+#if defined(SPAC_ENABLE_HLL)
+        cms_feeder(meta_to_cms, cms_pipe);
+#else
+        cms_feeder(merged_meta, cms_pipe);
+#endif
+        cms_val_t cms_res;
+        cms_wrapper_opt(cms_pipe, telemetry_query_key, cms_res, telemetry_reset || (bool)reset_ctrl);
+#endif
+
+#ifdef SPAC_ENABLE_HLL
+        hls::stream<spac_key_t> hll_pipe("hll_pipe");
+#pragma HLS STREAM variable = hll_pipe depth = 16
+#if defined(SPAC_ENABLE_CMS)
+        hll_feeder(meta_to_hll, hll_pipe);
+#else
+        hll_feeder(merged_meta, hll_pipe);
+#endif
+        ap_uint<8> hll_res;
+        hll_wrapper_opt(hll_pipe, telemetry_query_key, hll_res, telemetry_reset || (bool)reset_ctrl);
+#endif
+
+        query_engine(telemetry_query_key, telemetry_query_val,
+#ifdef SPAC_ENABLE_CMS
+                     cms_res,
+#endif
+#ifdef SPAC_ENABLE_HLL
+                     hll_res,
+#endif
+                     merged_meta
+        );
+    }
+
     hash_wrapper(meta_after_telemetry, meta_after_hash, reset_ctrl);
 #else
     hash_wrapper(meta_after_rx, meta_after_hash, reset_ctrl);
