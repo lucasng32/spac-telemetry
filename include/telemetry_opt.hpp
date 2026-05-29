@@ -36,7 +36,9 @@ inline void meta_tap_all(meta_strm meta_in[NUM_PORTS], meta_strm meta_out[NUM_PO
         if (!meta_in[i].empty()) {
             metadata m = meta_in[i].read();
             meta_out[i].write(m);
-            meta_to_merge[i].write(m);
+            if (!meta_to_merge[i].full()) {
+                meta_to_merge[i].write(m);
+            }
         }
     }
 }
@@ -81,7 +83,6 @@ inline void cms_feeder(meta_strm &in, hls::stream<sketch_pkt_t<spac_flow_id_t, c
 }
 
 inline void cms_wrapper_opt(hls::stream<sketch_pkt_t<spac_flow_id_t, cms_val_t>> &in, ap_uint<32> query_key, cms_val_t &query_val, bool reset) {
-    // BRAM at wrapper level for clean RTL names
     static cms_val_t sketch_table[CFG_DEPTH][CFG_WIDTH];
 #pragma HLS ARRAY_PARTITION variable = sketch_table complete dim = 1
 #pragma HLS BIND_STORAGE   variable = sketch_table type = RAM_T2P impl = BRAM
@@ -102,7 +103,6 @@ inline void hll_feeder(meta_strm &in, hls::stream<spac_key_t> &out) {
 }
 
 inline void hll_wrapper_opt(hls::stream<spac_key_t> &in, ap_uint<32> query_key, ap_uint<8> &query_val, bool reset) {
-    // Buckets at wrapper level for clean RTL names
     static ap_uint<8> buckets[1 << HLL_INDEX_BITS];
 #if HLL_INDEX_BITS >= 10
 #pragma HLS BIND_STORAGE variable = buckets type = RAM_T2P impl = BRAM
@@ -113,6 +113,62 @@ inline void hll_wrapper_opt(hls::stream<spac_key_t> &in, ap_uint<32> query_key, 
 }
 #endif
 
+#ifdef SPAC_ENABLE_CMS
+inline void cms_wrapper_external(
+    hls::stream<sketch_pkt_t<spac_flow_id_t, cms_val_t>> &in,
+    ap_uint<32> query_key,
+    bool telemetry_reset,
+    ap_uint<1> reset_ctrl,
+    ap_uint<32> &query_val)
+{
+    static cms_val_t sketch_table[CFG_DEPTH][CFG_WIDTH];
+#pragma HLS ARRAY_PARTITION variable = sketch_table complete dim = 1
+#pragma HLS BIND_STORAGE variable = sketch_table type = RAM_T2P impl = BRAM
+
+    bool reset = telemetry_reset || (bool)reset_ctrl;
+    cm_sketch_opt<spac_flow_id_t, cms_val_t, CFG_DEPTH, CFG_WIDTH, CFG_PRIME,
+                  CMS_ACC, CMS_BYPASS>(
+        in, (spac_flow_id_t)query_key, query_val, reset, S_A, S_B, sketch_table);
+}
+#endif
+
+#ifdef SPAC_ENABLE_HLL
+inline void hll_wrapper_external(
+    hls::stream<spac_key_t> &in,
+    ap_uint<32> query_key,
+    bool telemetry_reset,
+    ap_uint<1> reset_ctrl,
+    ap_uint<8> &query_val)
+{
+    static ap_uint<8> buckets[1 << HLL_INDEX_BITS];
+#if HLL_INDEX_BITS >= 10
+#pragma HLS BIND_STORAGE variable = buckets type = RAM_T2P impl = BRAM
+#endif
+
+    bool reset = telemetry_reset || (bool)reset_ctrl;
+    hll_sketch_opt<spac_key_t, HLL_INDEX_BITS, HLL_BYPASS>(
+        in, query_key.range(HLL_INDEX_BITS - 1, 0), query_val, reset, buckets);
+}
+#endif
+
+inline void telemetry_query_mux(
+    ap_uint<32> cms_qval,
+    ap_uint<8> hll_qval,
+    ap_uint<32> query_key,
+    ap_uint<32> &query_val)
+{
+#pragma HLS PIPELINE II=1
+    ap_uint<32> out = 0;
+#if defined(SPAC_ENABLE_CMS) && defined(SPAC_ENABLE_HLL)
+    out = (query_key[31] == 0) ? cms_qval : (ap_uint<32>)hll_qval;
+#elif defined(SPAC_ENABLE_CMS)
+    out = cms_qval;
+#elif defined(SPAC_ENABLE_HLL)
+    out = hll_qval;
+#endif
+    query_val = out;
+}
+
 inline void query_engine(
     ap_uint<32> query_key,
     ap_uint<32> &query_val_out,
@@ -120,14 +176,10 @@ inline void query_engine(
     cms_val_t cms_res,
 #endif
 #ifdef SPAC_ENABLE_HLL
-    ap_uint<8> hll_res,
+    ap_uint<8> hll_res
 #endif
-    meta_strm &drain_if_any
 ) {
 #pragma HLS PIPELINE II = 1
-#if !defined(SPAC_ENABLE_CMS) && !defined(SPAC_ENABLE_HLL)
-    if (!drain_if_any.empty()) drain_if_any.read();
-#endif
 
 #if defined(SPAC_ENABLE_CMS) && defined(SPAC_ENABLE_HLL)
     if (query_key[31] == 0) query_val_out = (ap_uint<32>)cms_res;
@@ -169,29 +221,31 @@ inline void telemetry_module_opt(
 #endif
 
 #ifdef SPAC_ENABLE_CMS
-#if defined(SPAC_ENABLE_HLL)
-    meta_strm &cms_input = meta_to_cms;
-#else
-    meta_strm &cms_input = merged_meta;
-#endif
     hls::stream<sketch_pkt_t<spac_flow_id_t, cms_val_t>> cms_pipe("cms_pipe");
 #pragma HLS STREAM variable=cms_pipe depth=16
-    cms_feeder(cms_input, cms_pipe);
+#if defined(SPAC_ENABLE_HLL)
+    cms_feeder(meta_to_cms, cms_pipe);
+#else
+    cms_feeder(merged_meta, cms_pipe);
+#endif
     cms_val_t cms_res;
     cms_wrapper_opt(cms_pipe, query_key, cms_res, reset);
 #endif
 
 #ifdef SPAC_ENABLE_HLL
-#if defined(SPAC_ENABLE_CMS)
-    meta_strm &hll_input = meta_to_hll;
-#else
-    meta_strm &hll_input = merged_meta;
-#endif
     hls::stream<spac_key_t> hll_pipe("hll_pipe");
 #pragma HLS STREAM variable=hll_pipe depth=16
-    hll_feeder(hll_input, hll_pipe);
+#if defined(SPAC_ENABLE_CMS)
+    hll_feeder(meta_to_hll, hll_pipe);
+#else
+    hll_feeder(merged_meta, hll_pipe);
+#endif
     ap_uint<8> hll_res;
     hll_wrapper_opt(hll_pipe, query_key, hll_res, reset);
+#endif
+
+#if !defined(SPAC_ENABLE_CMS) && !defined(SPAC_ENABLE_HLL)
+    if (!merged_meta.empty()) merged_meta.read();
 #endif
 
     query_engine(query_key, query_val, 
@@ -199,9 +253,8 @@ inline void telemetry_module_opt(
         cms_res, 
 #endif
 #ifdef SPAC_ENABLE_HLL
-        hll_res,
+        hll_res
 #endif
-        merged_meta
     );
 }
 

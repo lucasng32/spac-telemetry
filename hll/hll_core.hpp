@@ -73,6 +73,9 @@ void hll_sketch_opt(
             reset_active = false;
         }
         query_result = 0;
+        if (!stream_in.empty()) {
+            stream_in.read(); 
+        }
         return;
     }
 

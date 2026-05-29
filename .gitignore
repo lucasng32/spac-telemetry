@@ -28,3 +28,11 @@ csim/
 cms/dse_results.csv
 hll/dse_results.csv
 *.pyc
+Combined/
+Check/
+Test/
+CosimFast/
+CombinedCOSIM/
+CombinedCSIM/
+Cosim/
+*.pdf

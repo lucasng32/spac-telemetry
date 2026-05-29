@@ -93,6 +93,9 @@ void cm_sketch_opt(
             reset_active = false;
         }
         query_result = 0;
+        if (!sketch_in.empty()) {
+            sketch_in.read(); 
+        }
         return;
     }
 

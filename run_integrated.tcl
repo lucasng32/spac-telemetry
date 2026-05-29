@@ -17,4 +17,5 @@ config_compile -name_max_length 256
 config_interface -m_axi_addr64
 csim_design
 csynth_design
+cosim_design -disable_deadlock_detection -rtl verilog -tool xsim -trace_level port
 exit

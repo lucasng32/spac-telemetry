@@ -3,7 +3,7 @@
 #include "rx_engine.hpp"
 #include "hash_engine.hpp"
 #include "scheduler.hpp"
-#if defined(SPAC_ENABLE_TELEMETRY) && !defined(COSIM_NO_TELEMETRY)
+#ifdef SPAC_ENABLE_TELEMETRY
 #include "telemetry_opt.hpp"
 #endif
 
@@ -22,33 +22,19 @@ void rx_wrapper(
     }
 }
 
-#if defined(SPAC_ENABLE_TELEMETRY) && !defined(COSIM_NO_TELEMETRY)
+#ifdef SPAC_ENABLE_TELEMETRY
 void telemetry_wrapper(
     meta_strm meta_in[NUM_PORTS],
     meta_strm meta_out[NUM_PORTS],
     ap_uint<32> query_key,
     ap_uint<32> &query_val,
-    bool reset,
+    bool telemetry_reset,
     ap_uint<1> reset_ctrl)
 {
 #pragma HLS INLINE
-    telemetry_module_opt(meta_in, meta_out, query_key, query_val, reset || (bool)reset_ctrl);
+    telemetry_module_opt(meta_in, meta_out, query_key, query_val, telemetry_reset || (bool)reset_ctrl);
 }
 #endif
-
-// 1-cycle data delay to match meta_tap_all latency in telemetry_module_opt
-void data_delay_func(
-    axis_strmi in[NUM_PORTS],
-    axis_strmi out[NUM_PORTS])
-{
-#pragma HLS PIPELINE II = 1
-    for (int i = 0; i < NUM_PORTS; i++) {
-#pragma HLS UNROLL
-        if (!in[i].empty()) {
-            out[i].write(in[i].read());
-        }
-    }
-}
 
 void hash_wrapper(
     meta_strm meta_input[NUM_PORTS],
@@ -69,20 +55,14 @@ void scheduler_wrapper(
     ap_uint<1> reset_ctrl)
 {
 #pragma HLS INLINE
-    if (SCHEDULER_TYPE == SchedulerType::iSLIP)
-    {
+    if (SCHEDULER_TYPE == SchedulerType::iSLIP) {
         if (BUFFER_TYPE == BufferType::NBuffersPerPort)
             scheduler_nb1p_iSLIP(data_after_rx, meta_after_hash, tx, reset_ctrl);
         else
             scheduler_1b1p_iSLIP(data_after_rx, meta_after_hash, tx, reset_ctrl);
-    }
-    else if (SCHEDULER_TYPE == SchedulerType::EDRRM)
-    {
-        if (BUFFER_TYPE == BufferType::NBuffersPerPort)
-            scheduler_nb1p_EDRRM(data_after_rx, meta_after_hash, tx, reset_ctrl);
-    }
-    else
-    {
+    } else if (SCHEDULER_TYPE == SchedulerType::EDRRM) {
+        scheduler_nb1p_EDRRM(data_after_rx, meta_after_hash, tx, reset_ctrl);
+    } else {
         if (BUFFER_TYPE == BufferType::NBuffersPerPort)
             scheduler_nb1p_RoundRobin(data_after_rx, meta_after_hash, tx, reset_ctrl);
         else
@@ -103,35 +83,34 @@ void switch_top(
 #pragma HLS array_partition variable = tx complete dim = 1
 #pragma HLS INTERFACE axis port = rx
 #pragma HLS INTERFACE axis port = tx
+#pragma HLS INTERFACE s_axilite port = telemetry_query_key bundle = ctrl
+#pragma HLS INTERFACE s_axilite port = telemetry_query_val bundle = ctrl
+#pragma HLS INTERFACE s_axilite port = telemetry_reset bundle = ctrl
+#pragma HLS INTERFACE s_axilite port = reset_ctrl bundle = ctrl
+#pragma HLS INTERFACE s_axilite port = return bundle = ctrl
 
     axis_strmi data_after_rx[NUM_PORTS];
-    axis_strmi data_delayed[NUM_PORTS];
     meta_strm meta_after_rx[NUM_PORTS];
-#if defined(SPAC_ENABLE_TELEMETRY) && !defined(COSIM_NO_TELEMETRY)
+#ifndef COSIM_NO_TELEMETRY
     meta_strm meta_after_telemetry[NUM_PORTS];
 #endif
     meta_strm meta_after_hash[NUM_PORTS];
 #pragma HLS STREAM variable = data_after_rx depth = 64
-#pragma HLS STREAM variable = data_delayed depth = 64
 #pragma HLS STREAM variable = meta_after_rx depth = 64
-#if defined(SPAC_ENABLE_TELEMETRY) && !defined(COSIM_NO_TELEMETRY)
+#ifndef COSIM_NO_TELEMETRY
 #pragma HLS STREAM variable = meta_after_telemetry depth = 64
 #endif
 #pragma HLS STREAM variable = meta_after_hash depth = 64
 #pragma HLS array_partition variable = data_after_rx complete dim = 1
-#pragma HLS array_partition variable = data_delayed complete dim = 1
 #pragma HLS array_partition variable = meta_after_rx complete dim = 1
-#if defined(SPAC_ENABLE_TELEMETRY) && !defined(COSIM_NO_TELEMETRY)
+#ifndef COSIM_NO_TELEMETRY
 #pragma HLS array_partition variable = meta_after_telemetry complete dim = 1
 #endif
 #pragma HLS array_partition variable = meta_after_hash complete dim = 1
 
     rx_wrapper(rx, data_after_rx, meta_after_rx, reset_ctrl);
 
-    // 1-cycle delay on data to match telemetry latency on metadata path
-    data_delay_func(data_after_rx, data_delayed);
-
-#if defined(SPAC_ENABLE_TELEMETRY) && !defined(COSIM_NO_TELEMETRY)
+#ifndef COSIM_NO_TELEMETRY
     telemetry_wrapper(meta_after_rx, meta_after_telemetry,
                       telemetry_query_key, telemetry_query_val,
                       telemetry_reset, reset_ctrl);
@@ -140,5 +119,5 @@ void switch_top(
     hash_wrapper(meta_after_rx, meta_after_hash, reset_ctrl);
 #endif
 
-    scheduler_wrapper(data_delayed, meta_after_hash, tx, reset_ctrl);
+    scheduler_wrapper(data_after_rx, meta_after_hash, tx, reset_ctrl);
 }
