@@ -33,13 +33,20 @@ static void drain_tx(axis_strm (&tx)[NUM_PORTS]) {
         while (!tx[p].empty()) tx[p].read();
 }
 
+static ap_uint<32> read_query_val(hls::stream<ap_uint<32>> &qv) {
+    ap_uint<32> v = 0;
+    while (!qv.empty()) qv.read(v);
+    return v;
+}
+
 // =========================================================================
 int main()
 {
     axis_strm rx[NUM_PORTS]; axis_strm tx[NUM_PORTS];
-    ap_uint<32> q_val = 0;
+    hls::stream<ap_uint<32>> q_val("q_val");
 #pragma HLS STREAM variable = rx depth = 128
 #pragma HLS STREAM variable = tx depth = 128
+#pragma HLS STREAM variable = q_val depth = 4096
 
     int errors = 0;
     ap_uint<1> rst = 1;
@@ -108,7 +115,7 @@ int main()
     printf("=== Test 4: Consecutive Ordering ===\n");
     inject(rx, 2, 0x2, 0x1, 1, 3);
     inject(rx, 2, 0x2, 0x1, 1, 2);
-    for (int i = 0; i < 96; i++) switch_top(rx, tx, 0, q_val, false, rst);
+    for (int i = 0; i < 128; i++) switch_top(rx, tx, 0, q_val, false, rst);
 
     axis_word tmp;
     int a_words = 0, b_words = 0;
@@ -126,7 +133,7 @@ int main()
     // =====================================================================
     printf("=== Test 5: Broadcast ===\n");
     inject(rx, 0, 0x0, 0x7, 0, 3);
-    for (int i = 0; i < 96; i++) switch_top(rx, tx, 0, q_val, false, rst);
+    for (int i = 0; i < 128; i++) switch_top(rx, tx, 0, q_val, false, rst);
 
     for (unsigned p = 1; p < NUM_PORTS; ++p) {
         if (tx[p].size() != 3) {
@@ -170,13 +177,15 @@ int main()
     printf("=== Test 6: CMS Query ===\n");
 
     for (int i = 0; i < 10; i++) switch_top(rx, tx, 5, q_val, false, 0);
-    printf("  Flow ID 5 Volume: %d\n", (int)q_val);
-    if (q_val != 12) { printf("  FAIL: expected 12\n"); errors++; }
+    ap_uint<32> qv5 = read_query_val(q_val);
+    printf("  Flow ID 5 Volume: %d\n", (int)qv5);
+    if (qv5 != 12) { printf("  FAIL: expected 12\n"); errors++; }
     else printf("  PASS\n");
 
     for (int i = 0; i < 10; i++) switch_top(rx, tx, 7, q_val, false, 0);
-    printf("  Flow ID 7 Volume: %d\n", (int)q_val);
-    if (q_val != 4) { printf("  FAIL: expected 4\n"); errors++; }
+    ap_uint<32> qv7 = read_query_val(q_val);
+    printf("  Flow ID 7 Volume: %d\n", (int)qv7);
+    if (qv7 != 4) { printf("  FAIL: expected 4\n"); errors++; }
     else printf("  PASS\n");
 
     // =====================================================================
@@ -187,7 +196,8 @@ int main()
     for (int i = 0; i < 64; i++) {
         ap_uint<32> hll_key = (1U << 31) | i;
         for (int j = 0; j < 10; j++) switch_top(rx, tx, hll_key, q_val, false, 0);
-        if (q_val > 0) non_zero++;
+        ap_uint<32> qv = read_query_val(q_val);
+        if (qv > 0) non_zero++;
     }
     printf("  Non-zero HLL buckets (out of 64): %d\n", non_zero);
     if (non_zero == 0) { printf("  FAIL: HLL recorded no unique IPs\n"); errors++; }
