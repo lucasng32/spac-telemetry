@@ -1,6 +1,0 @@
-[submodule "buildit"]
-	path = buildit
-	url = https://github.com/BuildIt-lang/buildit.git
-[submodule "ns3"]
-	path = ns3
-	url = git@gitlab.doc.ic.ac.uk:lhn122/nb-custom.git
