@@ -8,7 +8,7 @@
 #define NUM_PORTS 8
 #define SPAC_ENABLE_CMS 1
 #define CMS_WIDTH 200
-#define CMS_DEPTH 4
+#define CMS_DEPTH 8
 #define CMS_ACC 8
 #define CMS_BYPASS 4
 #define CMS_KEY_NAME "seq"

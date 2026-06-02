@@ -1,8 +1,5 @@
 #include <string>
 #include "layout.hpp"
-#include "buildit/include/builder/builder_context.h"
-#include "buildit/include/builder/dyn_var.h"
-#include "buildit/include/blocks/c_code_generator.h"
 #include <iostream>
 #include <fstream>
 #include <vector>
@@ -13,9 +10,6 @@
 #include <map>
 #include <stdexcept>
 #include <algorithm>
-
-using builder::dyn_var;
-using builder::static_var;
 
 namespace SPAC
 {
