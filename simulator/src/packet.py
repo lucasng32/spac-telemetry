@@ -137,7 +137,8 @@ class Packet:
     trace_id: Optional[int] = None
     arrival_time_ns: float = 0.0
     creation_time_ns: float = 0.0
-    axis_data_width: int = 512 
+    axis_data_width: int = 512
+    ecn_flagged: bool = False
     
     @property
     def total_bytes(self) -> int:

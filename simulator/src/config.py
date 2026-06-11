@@ -65,6 +65,8 @@ class TelemetryConfig:
     """Configuration for a telemetry module."""
     type: TelemetryType
     params: Dict[str, int] = field(default_factory=dict)
+    condition_threshold: int = 0
+    ecn_delay_ns: float = 0.0
 
 
 @dataclass
@@ -85,6 +87,8 @@ class TelemetryTask:
     depth: int = 0
     index_bits: int = 0
     is_composite: bool = False
+    condition_threshold: int = 0
+    ecn_delay_ns: float = 0.0
 
     def derive_dimensions(self, target_clock_mhz: float = 100.0) -> None:
         """Derive hardware dimensions from error bounds and target clock, populating width/depth/index_bits.
@@ -132,11 +136,15 @@ class TelemetryTask:
             task.bypass = getattr(cfg, 'bypass', 4)
             task.key_width = getattr(cfg, 'key_width', 0)
             task.bound_field = getattr(cfg, 'key_name', '')
+            task.condition_threshold = getattr(cfg, 'condition_threshold', 0)
+            task.ecn_delay_ns = getattr(cfg, 'ecn_delay_ns', 0.0)
         elif cfg.type == TelemetryType.HLL:
             task.index_bits = cfg.params.get('index_bits', 0)
             task.bypass = getattr(cfg, 'bypass', 4)
             task.key_width = getattr(cfg, 'key_width', 0)
             task.bound_field = getattr(cfg, 'key_name', '')
+            task.condition_threshold = getattr(cfg, 'condition_threshold', 0)
+            task.ecn_delay_ns = getattr(cfg, 'ecn_delay_ns', 0.0)
         return task
 
 

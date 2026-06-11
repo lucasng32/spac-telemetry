@@ -1072,7 +1072,7 @@ def main():
         for item in raw_list:
             tc = TelemetryConfig(
                 type=TelemetryType(item['type']),
-                params={k: v for k, v in item.items() if k not in ('type', 'acc', 'bypass', 'key_name', 'key_width')}
+                params={k: v for k, v in item.items() if k not in ('type', 'acc', 'bypass', 'key_name', 'key_width', 'condition_threshold', 'ecn_delay_ns')}
             )
             if 'acc' in item:
                 tc.acc = item['acc']
@@ -1082,6 +1082,10 @@ def main():
                 tc.key_name = item['key_name']
             if 'key_width' in item:
                 tc.key_width = item['key_width']
+            if 'condition_threshold' in item:
+                tc.condition_threshold = item['condition_threshold']
+            if 'ecn_delay_ns' in item:
+                tc.ecn_delay_ns = float(item['ecn_delay_ns'])
             telemetry_configs.append(tc)
     
     try:

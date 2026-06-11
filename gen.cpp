@@ -257,6 +257,169 @@ int main()
     }
 
     // ================================================================
+    // Test 11: Condition and Action DSL extensions
+    // ================================================================
+    std::cout << "\n=== Test 11: Condition and Action DSL ===\n";
+    {
+        SwitchConfig sw;
+        sw.add_telemetry_task(TelemetryType::CMS)
+            .tracking(get_field("seq"))
+            .with_error(0.01)
+            .with_confidence(0.05)
+            .with_condition(ConditionOp::GT, 5000)
+            .with_switch_action("ecn_flag", 1)
+            .with_endpoint_action(50.0);
+
+        sw.add_telemetry_task(TelemetryType::HLL)
+            .tracking(get_field("src"))
+            .with_error(0.05)
+            .with_condition(ConditionOp::GTE, 16)
+            .with_switch_action("ina_enable", 1);
+
+        resolve_telemetry(sw);
+        check(sw.telemetry.size() == 2, "Two telemetry configs with condition/action");
+
+        // Check CMS condition/action propagation
+        const auto &cms = sw.telemetry[0];
+        check(cms.type == TelemetryType::CMS, "First config is CMS");
+        check(cms.has_condition, "CMS has condition");
+        check(cms.condition.op == ConditionOp::GT, "CMS condition op == GT");
+        check(cms.condition.threshold == 5000, "CMS condition threshold == 5000");
+        check(cms.has_switch_action, "CMS has switch action");
+        check(cms.switch_action.field_name == "ecn_flag", "CMS switch action field = ecn_flag");
+        check(cms.switch_action.value == 1, "CMS switch action value == 1");
+        check(cms.has_endpoint_action, "CMS has endpoint action");
+        check(cms.endpoint_action.throttle_pct == 50.0, "CMS endpoint action throttle == 50%");
+
+        // Check HLL condition/action propagation
+        const auto &hll = sw.telemetry[1];
+        check(hll.type == TelemetryType::HLL, "Second config is HLL");
+        check(hll.has_condition, "HLL has condition");
+        check(hll.condition.op == ConditionOp::GTE, "HLL condition op == GTE");
+        check(hll.condition.threshold == 16, "HLL condition threshold == 16");
+        check(hll.has_switch_action, "HLL has switch action");
+        check(!hll.has_endpoint_action, "HLL does not have endpoint action");
+
+        // Test compile_parameters emits condition/action defines
+        // Must set all policies manually to avoid DSE
+        sw.hash_policy = HashModuleType::FullLookupTable;
+        sw.buffer_policy = BufferType::NBuffersPerPort;
+        sw.scheduler = SchedulerType::RoundRobin;
+        compile_parameters(sw, "spac_conditions_test.hpp");
+        std::ifstream f("spac_conditions_test.hpp");
+        std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        f.close();
+
+        check(content.find("CMS_CONDITION_OP") != std::string::npos, "CMS_CONDITION_OP emitted");
+        check(content.find("CMS_CONDITION_THRESHOLD") != std::string::npos, "CMS_CONDITION_THRESHOLD emitted");
+        check(content.find("SWITCH_ACTION_FIELD") != std::string::npos, "SWITCH_ACTION_FIELD emitted");
+        check(content.find("SWITCH_ACTION_VALUE") != std::string::npos, "SWITCH_ACTION_VALUE emitted");
+        check(content.find("ENDPOINT_ACTION_THROTTLE_PCT") != std::string::npos, "ENDPOINT_ACTION_THROTTLE_PCT emitted");
+
+        // Test serialization into DSE telemetry-configs JSON
+        sw.hash_policy = SPAC::Auto;
+        sw.buffer_policy = SPAC::Auto;
+        sw.scheduler = SPAC::Auto;
+        sw.num_ports = 8;
+        sw.topology_file = "simulator/examples/topology/dse_8nodes.csv";
+        sw.trace_file = "simulator/examples/trace/burst_traffic.csv";
+        compile_parameters(sw, "spac_conditions_dse.hpp");
+    }
+
+    // ================================================================
+    // Test 12: .where() packet filter DSL extension
+    // ================================================================
+    std::cout << "\n=== Test 12: .where() packet filter ===\n";
+    {
+        SwitchConfig sw;
+        // Sketchy query analogue:
+        //   Select HeavyHitter(flow_id, 0.05) Where Not dst = 7
+        sw.add_telemetry_task(TelemetryType::CMS)
+            .tracking(seq)
+            .with_error(0.05)
+            .where(dst, ConditionOp::NEQ, 7);
+
+        resolve_telemetry(sw);
+        const auto &cms = sw.telemetry[0];
+        check(cms.where_clause.active, "where: clause is active");
+        check(cms.where_clause.field_name == "dst", "where: field name is 'dst'");
+        check(cms.where_clause.source == FilterSource::DstKey,
+              "where: 'dst' resolves to DstKey metadata slot");
+        check(cms.where_clause.op == ConditionOp::NEQ, "where: op is NEQ");
+        check(cms.where_clause.value == 7, "where: value is 7");
+
+        // src field resolves to SrcKey slot
+        SwitchConfig sw2;
+        sw2.add_telemetry_task(TelemetryType::CMS)
+            .tracking(seq)
+            .with_error(0.05)
+            .where(src, ConditionOp::EQ, 3);
+        resolve_telemetry(sw2);
+        check(sw2.telemetry[0].where_clause.source == FilterSource::SrcKey,
+              "where: 'src' resolves to SrcKey slot");
+
+        // flow-id field resolves to FlowId slot
+        SwitchConfig sw3;
+        sw3.add_telemetry_task(TelemetryType::CMS)
+            .tracking(seq)
+            .with_error(0.05)
+            .where(seq, ConditionOp::GT, 100);
+        resolve_telemetry(sw3);
+        check(sw3.telemetry[0].where_clause.source == FilterSource::FlowId,
+              "where: flow-id field 'seq' resolves to FlowId slot");
+
+        // unknown field throws
+        bool threw = false;
+        try {
+            SwitchConfig sw4;
+            sw4.add_telemetry_task(TelemetryType::CMS)
+                .tracking(seq)
+                .where(NB::Field{"bogus", 8, 0, ""}, ConditionOp::EQ, 1);
+            resolve_telemetry(sw4);
+        } catch (const std::runtime_error &) { threw = true; }
+        check(threw, "where: non-metadata field raises runtime_error");
+
+        // emitted macros
+        sw.hash_policy = HashModuleType::FullLookupTable;
+        sw.buffer_policy = BufferType::NBuffersPerPort;
+        sw.scheduler = SchedulerType::RoundRobin;
+        compile_parameters(sw, "spac_parameters_test.hpp");
+        std::ifstream f("spac_parameters_test.hpp");
+        std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        f.close();
+        check(content.find("CMS_HAS_FILTER 1") != std::string::npos, "where: CMS_HAS_FILTER emitted");
+        check(content.find("CMS_FILTER_SOURCE 1") != std::string::npos, "where: CMS_FILTER_SOURCE=1 (dst_key) emitted");
+        check(content.find("CMS_FILTER_OP 5") != std::string::npos, "where: CMS_FILTER_OP=5 (NEQ) emitted");
+        check(content.find("CMS_FILTER_VALUE 7") != std::string::npos, "where: CMS_FILTER_VALUE=7 emitted");
+        check(content.find("CMS_FILTER_FIELD \"dst\"") != std::string::npos, "where: CMS_FILTER_FIELD emitted");
+    }
+
+    // ================================================================
+    // Test 13: filter predicate operator truth table
+    // (mirrors spac_filter::apply in telemetry_opt.hpp; locks op semantics)
+    // ================================================================
+    std::cout << "\n=== Test 13: filter operator truth table ===\n";
+    {
+        auto apply = [](long v, int op, long val) -> bool {
+            switch (op) {
+            case 0: return v >  val;  // GT
+            case 1: return v >= val;  // GTE
+            case 2: return v <  val;  // LT
+            case 3: return v <= val;  // LTE
+            case 4: return v == val;  // EQ
+            case 5: return v != val;  // NEQ
+            default: return true;
+            }
+        };
+        check(apply(10, 0, 5) && !apply(5, 0, 5), "GT (op 0)");
+        check(apply(5, 1, 5) && !apply(4, 1, 5), "GTE (op 1)");
+        check(apply(4, 2, 5) && !apply(5, 2, 5), "LT (op 2)");
+        check(apply(5, 3, 5) && !apply(6, 3, 5), "LTE (op 3)");
+        check(apply(5, 4, 5) && !apply(6, 4, 5), "EQ (op 4)");
+        check(apply(6, 5, 5) && !apply(5, 5, 5), "NEQ (op 5)");
+    }
+
+    // ================================================================
     // Final: Run the full DSE pipeline (original behavior)
     // ================================================================
     std::cout << "\n=== Running full DSE pipeline (Style C, backward compat) ===\n";

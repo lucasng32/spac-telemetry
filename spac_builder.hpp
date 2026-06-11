@@ -42,6 +42,67 @@ namespace SPAC
         HLL
     };
 
+    enum class ConditionOp
+    {
+        GT,
+        GTE,
+        LT,
+        LTE,
+        EQ,
+        NEQ
+    };
+
+    // Which metadata-resident field a .where() predicate reads. The DSL binds a
+    // protocol field by name and the compiler resolves it to one of the fields
+    // the rx_engine already extracts into the metadata side-channel.
+    enum class FilterSource
+    {
+        SrcKey,
+        DstKey,
+        FlowId
+    };
+
+    // A declarative packet-level filter (the DSL analogue of OTTL's `where`
+    // clause and the `Where Not p.DstIP = ...` predicate in the Sketchy query).
+    // Only packets satisfying the predicate are admitted to the sketch.
+    struct WhereClause
+    {
+        bool active = false;
+        std::string field_name;
+        FilterSource source = FilterSource::DstKey;
+        ConditionOp op = ConditionOp::EQ;
+        int value = 0;
+    };
+
+    enum class SwitchActionType
+    {
+        SetField
+    };
+
+    enum class EndpointActionType
+    {
+        ThrottleTx
+    };
+
+    struct Condition
+    {
+        ConditionOp op = ConditionOp::GT;
+        int threshold = 0;
+    };
+
+    struct SwitchAction
+    {
+        SwitchActionType type = SwitchActionType::SetField;
+        std::string field_name;
+        int value = 0;
+    };
+
+    struct EndpointAction
+    {
+        EndpointActionType type = EndpointActionType::ThrottleTx;
+        double throttle_pct = 50.0;
+    };
+
     struct TelemetryConfig
     {
         TelemetryType type;
@@ -50,6 +111,14 @@ namespace SPAC
         int key_width = 0;
         int acc = 4;
         int bypass = 4;
+
+        bool has_condition = false;
+        Condition condition;
+        bool has_switch_action = false;
+        SwitchAction switch_action;
+        bool has_endpoint_action = false;
+        EndpointAction endpoint_action;
+        WhereClause where_clause;
     };
 
     struct TelemetryTask
@@ -63,6 +132,14 @@ namespace SPAC
         int bypass = -1;
         std::vector<NB::Field> composite_fields;
         bool is_composite = false;
+
+        bool has_condition = false;
+        Condition condition;
+        bool has_switch_action = false;
+        SwitchAction switch_action;
+        bool has_endpoint_action = false;
+        EndpointAction endpoint_action;
+        WhereClause where_clause;
 
         TelemetryTask &tracking(NB::Field f)
         {
@@ -108,6 +185,45 @@ namespace SPAC
         TelemetryTask &with_bypass(int b)
         {
             bypass = b;
+            return *this;
+        }
+
+        TelemetryTask &with_condition(ConditionOp op, int threshold)
+        {
+            has_condition = true;
+            condition.op = op;
+            condition.threshold = threshold;
+            return *this;
+        }
+
+        TelemetryTask &with_switch_action(const std::string &field, int value)
+        {
+            has_switch_action = true;
+            switch_action.type = SwitchActionType::SetField;
+            switch_action.field_name = field;
+            switch_action.value = value;
+            return *this;
+        }
+
+        TelemetryTask &with_endpoint_action(double throttle_pct)
+        {
+            has_endpoint_action = true;
+            endpoint_action.type = EndpointActionType::ThrottleTx;
+            endpoint_action.throttle_pct = throttle_pct;
+            return *this;
+        }
+
+        // Declarative packet filter: admit a packet to the sketch only if the
+        // named protocol field satisfies (field op value). This is the DSL
+        // analogue of the `Where Not p.DstIP = 1.2.3.4` predicate. The field is
+        // bound by name; the compiler resolves it to the matching metadata slot
+        // (src/dst forwarding key or flow id) during resolve_telemetry().
+        TelemetryTask &where(NB::Field f, ConditionOp op, int value)
+        {
+            where_clause.active = true;
+            where_clause.field_name = f.name;
+            where_clause.op = op;
+            where_clause.value = value;
             return *this;
         }
     };
@@ -283,6 +399,43 @@ namespace SPAC
                     cfg.params["index_bits"] = index_bits;
                     cfg.bypass = bypass;
                 }
+                cfg.has_condition = task.has_condition;
+                cfg.condition = task.condition;
+                cfg.has_switch_action = task.has_switch_action;
+                cfg.switch_action = task.switch_action;
+                cfg.has_endpoint_action = task.has_endpoint_action;
+                cfg.endpoint_action = task.endpoint_action;
+
+                // Resolve the .where() predicate's field to a metadata-resident
+                // slot. The rx_engine extracts src/dst forwarding keys and the
+                // flow id into the metadata side-channel, so a packet filter can
+                // read those without widening the metadata struct.
+                if (task.where_clause.active)
+                {
+                    WhereClause wc = task.where_clause;
+                    bool is_src = false, is_dst = false;
+                    for (const auto &f : ctx.src_fields)
+                        if (f.name == wc.field_name)
+                            is_src = true;
+                    for (const auto &f : ctx.dst_fields)
+                        if (f.name == wc.field_name)
+                            is_dst = true;
+                    bool is_flow = ctx.flow_id_set && ctx.flow_id.name == wc.field_name;
+
+                    if (is_dst)
+                        wc.source = FilterSource::DstKey;
+                    else if (is_src)
+                        wc.source = FilterSource::SrcKey;
+                    else if (is_flow)
+                        wc.source = FilterSource::FlowId;
+                    else
+                        throw std::runtime_error(
+                            "[SPAC] .where() field '" + wc.field_name +
+                            "' is not a forwarding key or flow id; only "
+                            "metadata-resident fields can be filtered on.");
+                    cfg.where_clause = wc;
+                }
+
                 sw.telemetry.push_back(cfg);
             }
         }
@@ -359,6 +512,10 @@ namespace SPAC
                 if (!t.key_name.empty())
                     json << ",\"key_name\":\"" << t.key_name << "\""
                          << ",\"key_width\":" << t.key_width;
+                if (t.has_condition)
+                    json << ",\"condition_threshold\":" << t.condition.threshold;
+                if (t.has_endpoint_action)
+                    json << ",\"ecn_delay_ns\":" << (int)t.endpoint_action.throttle_pct;
                 json << "}";
             }
             json << "]'";
@@ -601,6 +758,38 @@ namespace SPAC
         std::cout << "[SPAC] Generated " << output_file << std::endl;
     }
 
+    // Emit the packet-filter (.where()) macros for a sketch. Source and op are
+    // emitted as integer codes so the HLS feeder can branch at compile time
+    // without depending on the DSL enum definitions. Codes:
+    //   source: 0 = src_key, 1 = dst_key, 2 = flow_id
+    //   op:     0 = GT, 1 = GTE, 2 = LT, 3 = LTE, 4 = EQ, 5 = NEQ
+    inline void emit_filter_defines(std::ofstream &out, const std::string &prefix,
+                                    const WhereClause &wc)
+    {
+        int src_code = 0;
+        switch (wc.source)
+        {
+        case FilterSource::SrcKey: src_code = 0; break;
+        case FilterSource::DstKey: src_code = 1; break;
+        case FilterSource::FlowId: src_code = 2; break;
+        }
+        int op_code = 0;
+        switch (wc.op)
+        {
+        case ConditionOp::GT: op_code = 0; break;
+        case ConditionOp::GTE: op_code = 1; break;
+        case ConditionOp::LT: op_code = 2; break;
+        case ConditionOp::LTE: op_code = 3; break;
+        case ConditionOp::EQ: op_code = 4; break;
+        case ConditionOp::NEQ: op_code = 5; break;
+        }
+        out << "#define " << prefix << "_HAS_FILTER 1\n";
+        out << "#define " << prefix << "_FILTER_FIELD \"" << wc.field_name << "\"\n";
+        out << "#define " << prefix << "_FILTER_SOURCE " << src_code << "\n";
+        out << "#define " << prefix << "_FILTER_OP " << op_code << "\n";
+        out << "#define " << prefix << "_FILTER_VALUE " << wc.value << "\n";
+    }
+
     void compile_parameters(SwitchConfig sw, std::string filename = "spac_parameters.hpp")
     {
         resolve_auto_dse(sw);
@@ -695,6 +884,34 @@ namespace SPAC
                     out << "#define CMS_KEY_NAME \"" << t.key_name << "\"\n";
                     out << "#define CMS_KEY_WIDTH " << t.key_width << "\n";
                 }
+                if (t.has_condition)
+                {
+                    std::string op_str;
+                    switch (t.condition.op)
+                    {
+                    case ConditionOp::GT: op_str = "GT"; break;
+                    case ConditionOp::GTE: op_str = "GTE"; break;
+                    case ConditionOp::LT: op_str = "LT"; break;
+                    case ConditionOp::LTE: op_str = "LTE"; break;
+                    case ConditionOp::EQ: op_str = "EQ"; break;
+                    case ConditionOp::NEQ: op_str = "NEQ"; break;
+                    }
+                    out << "#define CMS_CONDITION_OP " << op_str << "\n";
+                    out << "#define CMS_CONDITION_THRESHOLD " << t.condition.threshold << "\n";
+                }
+                if (t.where_clause.active)
+                {
+                    emit_filter_defines(out, "CMS", t.where_clause);
+                }
+                if (t.has_switch_action)
+                {
+                    out << "#define SWITCH_ACTION_FIELD \"" << t.switch_action.field_name << "\"\n";
+                    out << "#define SWITCH_ACTION_VALUE " << t.switch_action.value << "\n";
+                }
+                if (t.has_endpoint_action)
+                {
+                    out << "#define ENDPOINT_ACTION_THROTTLE_PCT " << t.endpoint_action.throttle_pct << "\n";
+                }
             }
             if (t.type == TelemetryType::HLL)
             {
@@ -707,6 +924,10 @@ namespace SPAC
                 {
                     out << "#define HLL_KEY_NAME \"" << t.key_name << "\"\n";
                     out << "#define HLL_KEY_WIDTH " << t.key_width << "\n";
+                }
+                if (t.where_clause.active)
+                {
+                    emit_filter_defines(out, "HLL", t.where_clause);
                 }
             }
         }

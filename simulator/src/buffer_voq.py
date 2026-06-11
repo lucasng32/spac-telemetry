@@ -291,6 +291,18 @@ class OneBufferPerPortBuffer:
         """Check if any packets are queued."""
         return any(queue for queues in self.voq for queue in queues)
     
+    def get_port_occupancy(self, port: int) -> int:
+        """Get current occupancy in bytes for a specific port."""
+        if 0 <= port < len(self.port_used_bytes):
+            return self.port_used_bytes[port]
+        return 0
+
+    def get_port_capacity(self, port: int) -> int:
+        """Get capacity in bytes for a specific port."""
+        if 0 <= port < len(self.port_limits_bytes):
+            return self.port_limits_bytes[port]
+        return 0
+
     def get_peak_voq_sizes(self) -> Dict[int, int]:
         """
         Get peak VOQ sizes per output port.
@@ -580,6 +592,24 @@ class NBuffersPerPortBuffer:
         """Check if any packets are queued."""
         return any(queue for queues in self.voq for queue in queues)
     
+    def get_port_occupancy(self, port: int) -> int:
+        """Get current occupancy in bytes for a specific output port.
+        Sums all per-source queues destined for this port."""
+        total = 0
+        for src in range(self.num_ports):
+            if src != port:
+                total += self.voq_used_bytes[src][port]
+        return total
+
+    def get_port_capacity(self, port: int) -> int:
+        """Get total capacity in bytes for a specific output port.
+        Sums all per-source queue limits destined for this port."""
+        total = 0
+        for src in range(self.num_ports):
+            if src != port:
+                total += self.voq_limits_bytes[src][port]
+        return total
+
     def get_peak_voq_sizes(self) -> Dict[Tuple[int, int], int]:
         """
         Get peak VOQ sizes per (source, destination) pair.

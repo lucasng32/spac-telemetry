@@ -68,15 +68,75 @@ inline void meta_splitter(meta_strm &in, meta_strm &out1, meta_strm &out2) {
 }
 #endif
 
+// ---------------------------------------------------------------------------
+// Packet-filter predicate (.where() clause).
+//
+// The DSL emits, per sketch, a compile-time filter description:
+//   <SKETCH>_HAS_FILTER, <SKETCH>_FILTER_SOURCE, <SKETCH>_FILTER_OP,
+//   <SKETCH>_FILTER_VALUE.
+// Source codes: 0=src_key, 1=dst_key, 2=flow_id.
+// Op codes:     0=GT, 1=GTE, 2=LT, 3=LTE, 4=EQ, 5=NEQ.
+// When no .where() is specified the macro is absent and the predicate is a
+// compile-time constant `true`, so the filter collapses to a wire and adds no
+// hardware. Only packets that pass are admitted to the sketch.
+// ---------------------------------------------------------------------------
+namespace spac_filter {
+    inline bool apply(ap_uint<64> field_val, int op, ap_uint<64> value) {
+#pragma HLS INLINE
+        switch (op) {
+        case 0: return field_val >  value;  // GT
+        case 1: return field_val >= value;  // GTE
+        case 2: return field_val <  value;  // LT
+        case 3: return field_val <= value;  // LTE
+        case 4: return field_val == value;  // EQ
+        case 5: return field_val != value;  // NEQ
+        default: return true;
+        }
+    }
+    inline ap_uint<64> select_field(const metadata &m, int source) {
+#pragma HLS INLINE
+        switch (source) {
+        case 0: return (ap_uint<64>)m.src_key;
+        case 1: return (ap_uint<64>)m.dst_key;
+        case 2: return (ap_uint<64>)m.flow_id;
+        default: return 0;
+        }
+    }
+}
+
+#ifdef CMS_HAS_FILTER
+inline bool cms_filter_pass(const metadata &m) {
+#pragma HLS INLINE
+    return spac_filter::apply(spac_filter::select_field(m, CMS_FILTER_SOURCE),
+                              CMS_FILTER_OP, CMS_FILTER_VALUE);
+}
+#else
+inline bool cms_filter_pass(const metadata &) { return true; }
+#endif
+
+#ifdef HLL_HAS_FILTER
+inline bool hll_filter_pass(const metadata &m) {
+#pragma HLS INLINE
+    return spac_filter::apply(spac_filter::select_field(m, HLL_FILTER_SOURCE),
+                              HLL_FILTER_OP, HLL_FILTER_VALUE);
+}
+#else
+inline bool hll_filter_pass(const metadata &) { return true; }
+#endif
+
 #ifdef SPAC_ENABLE_CMS
 inline void cms_feeder(meta_strm &in, hls::stream<sketch_pkt_t<spac_flow_id_t, cms_val_t>> &out) {
 #pragma HLS PIPELINE II = 1
     if (!in.empty()) {
         metadata meta = in.read();
-        sketch_pkt_t<spac_flow_id_t, cms_val_t> s_pkt;
-        s_pkt.item = meta.flow_id;
-        s_pkt.weight = meta.pkt_len;
-        out.write(s_pkt);
+        // .where() packet filter: drop non-matching packets before they reach
+        // the sketch. Collapses to `true` (no hardware) when no filter is set.
+        if (cms_filter_pass(meta)) {
+            sketch_pkt_t<spac_flow_id_t, cms_val_t> s_pkt;
+            s_pkt.item = meta.flow_id;
+            s_pkt.weight = meta.pkt_len;
+            out.write(s_pkt);
+        }
     }
 }
 #endif
@@ -86,7 +146,9 @@ inline void hll_feeder(meta_strm &in, hls::stream<spac_key_t> &out) {
 #pragma HLS PIPELINE II = 1
     if (!in.empty()) {
         metadata meta = in.read();
-        out.write(meta.src_key);
+        if (hll_filter_pass(meta)) {
+            out.write(meta.src_key);
+        }
     }
 }
 #endif

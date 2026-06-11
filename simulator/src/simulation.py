@@ -23,6 +23,7 @@ from config import SwitchConfig
 from switch_core import SwitchCore
 from trace_parser import TraceParser, TopologyParser
 from packet import Packet, TraceEntry, NetworkTopology
+from endpoint_model import EndpointModel
 
 logger = logging.getLogger(__name__)
 
@@ -83,9 +84,15 @@ class NetworkSimulator:
         # Routing table
         self.routing_table: Dict[str, Dict[int, List[Tuple[str, int, str, int]]]] = {}
         
+        # ECN endpoint models (one per host, mirroring endpoint hardware modules)
+        self.endpoint_models: Dict[str, EndpointModel] = {}
+
         # Packet tracing
         self.active_packets: Dict[int, Dict[str, Any]] = {}
         self.host_stats: Dict[str, Dict[str, Any]] = {}
+
+        # Queue depth trace for ECN experiments
+        self.queue_depth_trace: List[dict] = []
         
         # Statistics
         self.total_events_processed = 0
@@ -139,6 +146,7 @@ class NetworkSimulator:
                         'connected_port': None
                     }
                     self.hosts[node] = self.topology[node]
+                    self.endpoint_models[node] = EndpointModel()
                     self.host_stats[node] = {
                         'packets_sent': 0,
                         'packets_received': 0,
@@ -335,6 +343,17 @@ class NetworkSimulator:
             elif event.event_type == "switch_cycle":
                 self._process_switch_cycle(event)
             
+            # Sample queue depth for ECN experiments
+            if cycle_count % 20 == 0:
+                for sw_id, switch in self.switches.items():
+                    occ = switch.voq_buffer.get_total_occupancy()
+                    self.queue_depth_trace.append({
+                        'time_ns': self.current_time_ns,
+                        'switch_id': sw_id,
+                        'total_occupancy_bytes': occ,
+                        'cycle': cycle_count
+                    })
+
             # Trigger callbacks
             for callback in self.event_callbacks.get(event.event_type, []):
                 callback(event)
@@ -401,7 +420,25 @@ class NetworkSimulator:
             self._deliver_to_host(packet, to_switch)
     
     def _deliver_to_host(self, packet: Packet, host_id: str):
-        """Deliver packet to host"""
+        """Deliver packet to host, triggering endpoint ECN feedback if applicable."""
+        # Check if switch's CMS telemetry triggered ECN for this packet's path
+        ecn_flagged = False
+        src_host = str(packet.metadata.src_addr)
+        host_info = self.hosts.get(host_id, {})
+        connected_switch_id = host_info.get('connected_switch')
+        if connected_switch_id and connected_switch_id in self.switches:
+            switch = self.switches[connected_switch_id]
+            dst_port = packet.metadata.dst_port
+            if switch.ecn_engine.has_recent_mark(
+                    dst_port, window_ns=5000.0,
+                    current_time_ns=self.current_time_ns):
+                ecn_flagged = True
+
+        # Feed ECN into source host's endpoint model for TX throttle
+        if src_host in self.endpoint_models and ecn_flagged:
+            self.endpoint_models[src_host].on_packet_received(
+                packet.metadata.dst_addr, True, self.current_time_ns)
+
         if packet.trace_id in self.active_packets:
             info = self.active_packets[packet.trace_id]
             info['completion_time'] = self.current_time_ns
@@ -577,6 +614,14 @@ class NetworkSimulator:
         sim_time_s = max(1e-9, self.current_time_ns * 1e-9)
         stats['network']['network_throughput_gbps'] = (total_bytes * 8) / sim_time_s / 1e9
         
+        # ECN endpoint model statistics
+        stats['endpoint_models'] = {
+            hid: em.get_stats() for hid, em in self.endpoint_models.items()
+        }
+        
+        # Queue depth trace (for ECN experiments)
+        stats['queue_depth_trace'] = self.queue_depth_trace
+        
         return stats
     
     def reset(self):
@@ -584,9 +629,13 @@ class NetworkSimulator:
         self.event_queue.clear()
         self.current_time_ns = 0.0
         self.active_packets.clear()
+        self.queue_depth_trace.clear()
         
         for switch in self.switches.values():
             switch.reset()
+        
+        for host_id in self.endpoint_models:
+            self.endpoint_models[host_id].reset()
         
         for host_id in self.host_stats:
             self.host_stats[host_id] = {

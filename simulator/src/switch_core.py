@@ -30,6 +30,7 @@ from hash_engine import HashEngine
 from buffer_voq import VOQBuffer, SharedMemoryBuffer, create_buffer
 from scheduler_base import BaseScheduler, create_scheduler
 from telemetry import TelemetryEngine
+from ecn import ECNEngine, ECNConfig
 from packet import Packet, Metadata, AxisWord, TraceEntry
 from pipeline_common import (
     ModuleActivityStats, TransferState, PipelineStageState,
@@ -204,6 +205,7 @@ class SwitchCore:
         self.rx_engine = RxEngineWrapper(config)
         self.hash_engine = HashEngine(config, self.routing_table, switch_id)
         self.telemetry_engine = TelemetryEngine(config)
+        self.ecn_engine = ECNEngine()
         self.voq_buffer = create_buffer(config)
         self.scheduler = create_scheduler(config, self.voq_buffer)
         
@@ -296,8 +298,8 @@ class SwitchCore:
 
         self.line_rate_achieved_cycles = 0
         self.line_rate_missed_cycles = 0
+        self.occupancy_time_series: List[dict] = []
         
-
         self._scheduler_pending_ii_wait = 0
         
 
@@ -310,6 +312,7 @@ class SwitchCore:
         self.rx_engine.reset()
         self.hash_engine.reset()
         self.telemetry_engine.reset()
+        self.ecn_engine.reset()
         self.voq_buffer.reset()
         self.scheduler.reset()
         
@@ -349,6 +352,10 @@ class SwitchCore:
         self.last_packet_transmit_time_ns = None
         self.line_rate_achieved_cycles = 0
         self.line_rate_missed_cycles = 0
+        
+        # Time series of VOQ occupancy sampled mid-cycle (after enqueue, before dequeue)
+        self.occupancy_time_series: List[dict] = []
+        
         self._scheduler_pending_ii_wait = 0
         
         self._rx_to_hash_queue.clear()
@@ -585,8 +592,11 @@ class SwitchCore:
                 
                 if data_out and meta_out:
 
-                    # Tap telemetry
-                    self.telemetry_engine.process_metadata(meta_out[0])
+                    # Tap telemetry — CMS condition check drives ECN
+                    telemetry_result = self.telemetry_engine.process_metadata(meta_out[0])
+                    if telemetry_result.get('ecn_triggered'):
+                        out_port = meta_out[0].dst_addr
+                        self.ecn_engine.mark_ecn(out_port, self.current_time_ns)
 
 
                     switch_arrival_time = rx_engine.current_arrival_time_ns
@@ -749,6 +759,20 @@ class SwitchCore:
                 buffer_state.stats.receiving_cycles += 1
                 stats['packets_processed'] += 1
                 active = True
+
+                # Record peak occupancy for queue depth analysis
+                # (sampled here because enqueue→dequeue both happen in one cycle)
+                out_port = meta.dst_port
+                if hasattr(self.voq_buffer, 'get_port_occupancy'):
+                    occ = self.voq_buffer.get_port_occupancy(out_port)
+                    if occ > 0:
+                        self.occupancy_time_series.append({
+                            'time_ns': self.current_time_ns,
+                            'port': out_port,
+                            'occupancy_bytes': occ,
+                            'cumulative_bytes': self.total_bits_transferred // 8,
+                            'packets_received': self.packets_received,
+                        })
             else:
                 self.packets_dropped += 1
                 self.dropped_per_port[port_id] += 1
@@ -1144,7 +1168,8 @@ class SwitchCore:
                 **self.voq_buffer.get_statistics(),
                 'occupancy_hist': self.voq_buffer.occupancy_hist
             },
-            'scheduler': self.scheduler.get_statistics()
+            'scheduler': self.scheduler.get_statistics(),
+            'ecn': self.ecn_engine.get_stats()
         }
     
     def inject_trace_entries(self, trace_entries: List[TraceEntry]):

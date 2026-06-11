@@ -21,7 +21,6 @@ class CountMinSketch:
         self.width = width
         self.depth = depth
         self.table = [[0] * width for _ in range(depth)]
-        # Simple simulated hash seeds
         self.salts_a = [13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
         self.salts_b = [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010]
         
@@ -34,6 +33,12 @@ class CountMinSketch:
         for d in range(self.depth):
             idx = self._hash(key, d)
             self.table[d][idx] += weight
+
+    def estimate(self, key: int) -> int:
+        """Return the CMS point estimate for a given key."""
+        if self.depth == 0:
+            return 0
+        return min(self.table[d][self._hash(key, d)] for d in range(self.depth))
 
 class HyperLogLog:
     """
@@ -73,6 +78,18 @@ class HyperLogLog:
         rho = self._clz(remainder, remainder_bits) + 1
         if rho > self.buckets[bucket_idx]:
             self.buckets[bucket_idx] = rho
+
+    def estimate(self) -> float:
+        """Return HLL cardinality estimate using harmonic mean."""
+        alpha_m = {16: 0.673, 32: 0.697, 64: 0.709}.get(
+            self.num_buckets, 0.7213 / (1.0 + 1.079 / self.num_buckets))
+        z = 1.0 / sum(2.0 ** (-b) for b in self.buckets)
+        raw = alpha_m * self.num_buckets * self.num_buckets * z
+        if raw <= 2.5 * self.num_buckets:
+            zeros = sum(1 for b in self.buckets if b == 0)
+            if zeros > 0:
+                raw = self.num_buckets * math.log(self.num_buckets / zeros)
+        return raw
 
 class TelemetryEngine:
     """
@@ -120,8 +137,13 @@ class TelemetryEngine:
         self.processing_cycles = 0
 
     def process_metadata(self, metadata: Optional[Metadata]):
+        """Process metadata through all telemetry sketches.
+
+        Returns: dict with 'ecn_triggered' bool and 'triggered_tasks' list of (type, key, estimate, threshold).
+        """
+        result = {'ecn_triggered': False, 'triggered_tasks': []}
         if metadata is None:
-            return
+            return result
 
         for i, cms in enumerate(self.cms_instances):
             task = self.cms_tasks[i] if i < len(self.cms_tasks) else None
@@ -131,6 +153,16 @@ class TelemetryEngine:
                 key = metadata.get_field(name='flow_id')
             cms.process(key, metadata.pkt_len)
 
+            # Check condition after updating the sketch
+            estimate = cms.estimate(key)
+            threshold = getattr(task, 'condition_threshold', 0) if task else 0
+            if threshold > 0 and estimate > threshold:
+                result['ecn_triggered'] = True
+                result['triggered_tasks'].append({
+                    'type': 'CMS', 'key': key,
+                    'estimate': estimate, 'threshold': threshold,
+                })
+
         for i, hll in enumerate(self.hll_instances):
             task = self.hll_tasks[i] if i < len(self.hll_tasks) else None
             if task and task.bound_field:
@@ -138,6 +170,17 @@ class TelemetryEngine:
             else:
                 key = metadata.src_addr
             hll.process(key)
+
+            estimate = int(hll.estimate())
+            threshold = getattr(task, 'condition_threshold', 0) if task else 0
+            if threshold > 0 and estimate >= threshold:
+                result['ecn_triggered'] = True
+                result['triggered_tasks'].append({
+                    'type': 'HLL', 'key': key,
+                    'estimate': estimate, 'threshold': threshold,
+                })
+
+        return result
 
     def get_statistics(self) -> dict:
         return {
